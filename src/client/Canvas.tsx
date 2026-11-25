@@ -15,11 +15,11 @@ import {
   useValue,
 } from 'tldraw'
 import type { Agent, Arrow, Frame } from '#/harness/board'
-import { toast } from 'sonner'
 import { BlockView, useDataRef } from './blocks'
 import { setPromptDraft, useCelebrating, useFirstTime, useSpotlight } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
 import { AgentTag, Check, StatusText, agentLook } from './ui'
+import { FrameMenu } from './FrameMenu'
 import { Progress, Skeleton } from './Working'
 
 const FRAME_TYPE = 'rm-frame'
@@ -247,6 +247,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
         <span style={{ fontWeight: 500 }}>{frame.title}</span>
         {frame.subtitle && <span className="muted">{frame.subtitle}</span>}
         <span style={{ marginLeft: 'auto' }}>{agent && <StatusText agent={agent} />}</span>
+        {!working && <FrameMenu boardId={boardId} frame={frame} onSources={() => setShowSource(true)} />}
       </div>
       <div className="frame-body">
         {frame.blocks.length === 0 && !q && <Skeleton intent={frame.intent} />}
@@ -300,42 +301,6 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
               }}
             >
               {frame.sources.join(' · ')}
-            </button>
-          )}
-          {frame.blocks.length > 0 && (
-            <button
-              type="button"
-              className="ghost"
-              title="Cabangkan: salin frame ini di sebelahnya untuk mencoba variasi"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() =>
-                void store
-                  .fork(frame.id)
-                  .then((r) =>
-                    r.ok
-                      ? toast('Cabang dibuat', { description: 'Pilih cabangnya lalu tanya, mis. “ganti periode ke 3 bulan”.' })
-                      : toast('Tidak bisa dicabangkan', { description: r.error }),
-                  )
-              }
-              style={{ height: 24, padding: '0 6px', marginLeft: 'auto', fontSize: 11.5, flexShrink: 0 }}
-            >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 14 14"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <circle cx="3.5" cy="3" r="1.5" />
-                <circle cx="3.5" cy="11" r="1.5" />
-                <circle cx="10.5" cy="5" r="1.5" />
-                <path d="M3.5 4.5 V9.5" />
-                <path d="M10.5 6.5 C10.5 9 3.5 8 3.5 9.5" />
-              </svg>
-              Cabangkan
             </button>
           )}
           {q?.answer && (
