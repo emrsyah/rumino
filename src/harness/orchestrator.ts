@@ -63,7 +63,10 @@ export class Orchestrator {
   }
 
   /** Start a run for a user question: one planner agent that may spawn workers. */
-  ask(question: string, context: string[] = [], near?: string, parallel?: ParallelSetting) {
+  ask(question: string, context: string[] = [], near?: string, parallel?: ParallelSetting, frameIds: string[] = []) {
+    // selected frames become real context: their text, numbers and data refs
+    const frameContext = this.board.describeFrames(frameIds)
+    near ??= frameIds.find((id) => this.board.frames.has(id))
     // How many agents may run at once: what the question asks for wins over the selector.
     const p = resolveParallel(question, parallel)
     this.board.parallel = p.n
@@ -75,7 +78,12 @@ export class Orchestrator {
     const id = this.addAgent({
       code: 'PR',
       name: 'Perencana',
-      task: question + (context.length ? `\nKonteks dari papan: ${context.join('; ')}` : ''),
+      task:
+        question +
+        (context.length ? `\nKonteks dari papan: ${context.join('; ')}` : '') +
+        (frameContext.length
+          ? `\nFrame yang dipilih pengguna (pakai data ref ini, jangan ambil ulang kalau tidak perlu):\n${frameContext.join('\n')}`
+          : ''),
     })
     const runId = anchor?.runId ?? id
     this.board.patchAgent(id, { runId })

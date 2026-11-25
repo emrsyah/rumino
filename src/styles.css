@@ -665,3 +665,70 @@ html:has(.report) body {
     box-shadow: 0 0 0 1px #ddd;
   }
 }
+
+/* playbook icons: a quiet tile, the selected row darkens it */
+.pb-icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.045);
+  color: var(--ink-2);
+}
+.pb-item[aria-current='true'] .pb-icon {
+  background: var(--ink);
+  color: #fff;
+}
+.pb-item {
+  min-height: 42px;
+  align-items: center;
+}
+
+/* context chips in the prompt */
+.ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 4px 0 4px;
+  border-radius: 7px;
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  font-size: 12px;
+}
+.ctx-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ctx-chip button:hover {
+    background: rgba(0, 84, 165, 0.12);
+  }
+}
+
+/* selection bar: floats above the selection; selecting is frequent, so no entrance animation */
+.sel-bar {
+  position: absolute;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface);
+  border-radius: 11px;
+  box-shadow: var(--shadow-float);
+  pointer-events: all;
+  white-space: nowrap;
+  z-index: 10;
+}

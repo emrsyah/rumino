@@ -52,6 +52,8 @@ export interface Frame {
   runId?: string
   /** Set when the user forked this frame from another. */
   forkOf?: string
+  /** The user resized this frame: agents keep its size. */
+  userSized?: boolean
 }
 
 export interface Question {
@@ -219,6 +221,53 @@ export class Board {
     this.addFrame(copy)
     this.connect(src.id, copy.id, 'cabang')
     return copy
+  }
+
+  /** What an agent should know about frames the user selected: text, numbers and data refs, not just titles. */
+  describeFrames(ids: string[]): string[] {
+    const out: string[] = []
+    for (const id of ids.slice(0, 8)) {
+      const f = this.frames.get(id)
+      if (!f) continue
+      const lines = [`Frame "${f.title}"${f.subtitle ? ` (${f.subtitle})` : ''} [${f.id}]`]
+      f.blocks.forEach((b, i) => {
+        const text = f.resolved?.[i]?.join(' | ')
+        const ref = 'ref' in b ? ` data ${b.ref} (${this.refs.get(b.ref)?.tool ?? '?'})` : ''
+        lines.push(`- ${b.type}${ref}${text ? `: ${text}` : ''}`)
+      })
+      if (f.question?.answer) lines.push(`- jawaban pengguna: ${f.question.text} → ${f.question.answer}`)
+      if (f.kind === 'prompt') lines.push('- (pertanyaan sebelumnya)')
+      out.push(lines.join('\n'))
+    }
+    return out
+  }
+
+  /** Re-pack every run's frames into a tidy grid, runs top to bottom in the order they were asked. */
+  tidy() {
+    const all = [...this.frames.values()]
+    const runs = new Map<string, Frame[]>()
+    for (const f of all) {
+      const key = f.runId ?? '_'
+      runs.set(key, [...(runs.get(key) ?? []), f])
+    }
+    const order = [...runs.entries()].toSorted((a, b) => {
+      const ta = a[1].find((f) => f.kind === 'prompt')?.askedAt ?? 0
+      const tb = b[1].find((f) => f.kind === 'prompt')?.askedAt ?? 0
+      return ta - tb
+    })
+    this.frames.clear()
+    this.runOrigins.clear()
+    for (const [runId, frames] of order) {
+      this.startRun(runId)
+      const minY = this.runOrigins.get(runId) ?? ORIGIN.y
+      // the question first, then frames in their current reading order
+      const sorted = frames.toSorted((a, b) => (a.kind ? -1 : b.kind ? 1 : Math.abs(a.y - b.y) < 40 ? a.x - b.x : a.y - b.y))
+      for (const f of sorted) {
+        const pos = this.findSpot({ w: f.w, h: f.h }, undefined, 'right', minY)
+        this.frames.set(f.id, { ...f, ...pos, pinned: false })
+      }
+    }
+    for (const f of this.frames.values()) this.emit({ type: 'frame', frame: f })
   }
 
   // ---- persistence -------------------------------------------------------------

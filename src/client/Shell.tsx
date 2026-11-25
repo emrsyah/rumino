@@ -4,10 +4,10 @@ import type { Editor } from 'tldraw'
 import type { BrainStatus } from '#/harness/orchestrator'
 import { price } from '#/lib/format'
 import { Toaster, toast } from 'sonner'
-import { celebrate, waveDelay } from './fx'
+import { celebrate, onPromptDraft, waveDelay } from './fx'
 import { PLAYBOOKS, type Playbook, fill, useWatchlist, watchlist } from './playbooks'
 import { useBoard } from './store'
-import { AgentTag, Check, Icon, Spinner, StatusText } from './ui'
+import { AgentTag, Check, Icon, PlaybookIcon, Spinner, StatusText } from './ui'
 
 const Canvas = lazy(() => import('./Canvas').then((m) => ({ default: m.Canvas })))
 
@@ -83,11 +83,24 @@ const time = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-d
 
 export function Shell({ boardId }: { boardId: string }) {
   const { state, store } = useBoard(boardId)
-  const [selected, setSelected] = useState<string[]>([])
+  const [selected, setSelected] = useState<{ frames: string[]; notes: string[] }>({ frames: [], notes: [] })
   const [text, setText] = useState('')
   const [tool, setTool] = useState<'select' | 'hand' | 'note' | 'arrow'>('select')
   const [follow, setFollow] = useState(true)
   const tickers = useWatchlist()
+  useEffect(
+    () =>
+      onPromptDraft((d) => {
+        setText(d.text)
+        requestAnimationFrame(() => {
+          const el = input.current
+          if (!el) return
+          el.focus()
+          el.setSelectionRange(el.value.length, el.value.length)
+        })
+      }),
+    [],
+  )
   const [addTicker, setAddTicker] = useState('')
   const [pbIndex, setPbIndex] = useState(0)
   const boardsQ = useQuery({
@@ -147,7 +160,14 @@ export function Shell({ boardId }: { boardId: string }) {
   const waiting = agents.filter((a) => a.status === 'waiting').length
   const queued = agents.filter((a) => a.status === 'queued').length
   const waitingFrame = [...state.frames.values()].find((f) => f.question && !f.question.answer)
-  const selectedTitles = selected.map((id) => state.frames.get(id)?.title).filter(Boolean) as string[]
+  // selected frames travel as real context (ids, expanded on the server); notes as their text
+  const selectedFrames = selected.frames.map((id) => state.frames.get(id)).filter((f): f is NonNullable<typeof f> => Boolean(f && !f.ghost))
+  const hasContext = selectedFrames.length > 0 || selected.notes.length > 0
+  const deselect = (frameId: string) => {
+    const ed = editor.current
+    const shape = ed?.getSelectedShapes().find((sh) => (sh.props as { frameId?: string }).frameId === frameId)
+    if (ed && shape) ed.deselect(shape.id)
+  }
   const empty = state.connected && state.frames.size === 0 && agents.length === 0
 
   // ---- run clock: from the latest question until every agent of that run is finished
@@ -177,7 +197,15 @@ export function Shell({ boardId }: { boardId: string }) {
   const send = (q = text) => {
     const question = q.trim()
     if (!question) return
-    void store.ask(question, selectedTitles, undefined, parallel)
+    void store.ask(
+      question,
+      selected.notes.map((n) => `Catatan pengguna: ${n}`),
+      undefined,
+      parallel,
+      selectedFrames.map((f) => f.id),
+    )
+    // the context was used: clear it so the next question starts fresh
+    editor.current?.selectNone()
     const id = ++launchSeq.current
     setLaunches((l) => [...l, { id, text: question }])
     window.setTimeout(() => setLaunches((l) => l.filter((x) => x.id !== id)), 450)
@@ -625,6 +653,23 @@ export function Shell({ boardId }: { boardId: string }) {
             <button
               type="button"
               className="ghost"
+              title="Rapikan: susun ulang frame per pertanyaan"
+              disabled={state.frames.size === 0 || Boolean(state.replay)}
+              onClick={() => {
+                void store.tidy().then(() => {
+                  setFollow(true)
+                  window.setTimeout(
+                    () => editor.current && void import('./Canvas').then((m) => editor.current && m.fitAll(editor.current)),
+                    460,
+                  )
+                })
+              }}
+            >
+              Rapikan
+            </button>
+            <button
+              type="button"
+              className="ghost"
               aria-pressed={follow}
               title="Tampilkan semua frame dan ikuti agen (Shift+1)"
               onClick={() => {
@@ -713,7 +758,12 @@ export function Shell({ boardId }: { boardId: string }) {
                     onMouseEnter={() => setPbIndex(i)}
                     onClick={() => usePlaybook(p)}
                   >
-                    <span style={{ fontWeight: 500 }}>{p.name}</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span className="pb-icon">
+                        <PlaybookIcon id={p.id} />
+                      </span>
+                      <span style={{ fontWeight: 500 }}>{p.name}</span>
+                    </span>
                     <span className="muted" style={{ fontSize: 12 }}>
                       {p.hint}
                     </span>
@@ -726,23 +776,38 @@ export function Shell({ boardId }: { boardId: string }) {
                 {l.text}
               </span>
             ))}
-            {selectedTitles.length > 0 && (
-              <div style={{ display: 'flex', gap: 6, padding: '6px 6px 0 8px', flexWrap: 'wrap' }}>
-                {selectedTitles.map((t) => (
-                  <span
-                    key={t}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      height: 22,
-                      padding: '0 7px',
-                      borderRadius: 6,
-                      background: 'var(--accent-tint)',
-                      color: 'var(--accent-ink)',
-                      fontSize: 12,
-                    }}
-                  >
-                    {t}
+            {hasContext && (
+              <div style={{ display: 'flex', gap: 6, padding: '6px 6px 0 8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="muted" style={{ fontSize: 11.5 }}>
+                  Konteks
+                </span>
+                {selectedFrames.map((f) => {
+                  const agent = state.agents.find((a) => a.id === f.agentId)
+                  return (
+                    <span key={f.id} className="ctx-chip">
+                      {agent && <AgentTag agent={agent} />}
+                      <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.title}</span>
+                      <button type="button" aria-label={`Lepas ${f.title} dari konteks`} onClick={() => deselect(f.id)}>
+                        <svg
+                          width="8"
+                          height="8"
+                          viewBox="0 0 8 8"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M1.5 1.5 L6.5 6.5" />
+                          <path d="M6.5 1.5 L1.5 6.5" />
+                        </svg>
+                      </button>
+                    </span>
+                  )
+                })}
+                {selected.notes.map((n, i) => (
+                  <span key={`note-${i}`} className="ctx-chip" style={{ background: '#FFF6D6', color: '#6E5208' }}>
+                    <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Catatan: {n}</span>
                   </span>
                 ))}
               </div>
@@ -755,7 +820,13 @@ export function Shell({ boardId }: { boardId: string }) {
               ref={input}
               rows={1}
               value={text}
-              placeholder={selectedTitles.length ? 'Tanya tentang yang dipilih…' : 'Tanya, mis. "$KRYA ARB 4 hari, ada apa?"'}
+              placeholder={
+                selectedFrames.length > 1
+                  ? `Tanya tentang ${selectedFrames.length} frame yang dipilih…`
+                  : hasContext
+                    ? 'Tanya tentang yang dipilih…'
+                    : 'Tanya, mis. "$KRYA ARB 4 hari, ada apa?" atau ketik / untuk playbook'
+              }
               onChange={(e) => {
                 setText(e.target.value)
                 setPbIndex(0)

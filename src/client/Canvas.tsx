@@ -7,15 +7,17 @@ import {
   T,
   type TLShape,
   type TLShapeId,
+  type TLResizeInfo,
   Tldraw,
   createShapeId,
+  resizeBox,
   useEditor,
   useValue,
 } from 'tldraw'
 import type { Agent, Arrow, Frame } from '#/harness/board'
 import { toast } from 'sonner'
 import { BlockView, useDataRef } from './blocks'
-import { useCelebrating, useFirstTime, useSpotlight } from './fx'
+import { setPromptDraft, useCelebrating, useFirstTime, useSpotlight } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
 import { AgentTag, Check, StatusText, agentLook } from './ui'
 import { Progress, Skeleton } from './Working'
@@ -370,11 +372,13 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
 class FrameShapeUtil extends ShapeUtil<FrameShape> {
   static override type = FRAME_TYPE
   static override props = { w: T.number, h: T.number, frameId: T.string, boardId: T.string }
-  override canResize = () => false
+  // frames resize (content reflows; the server keeps the user's size), but never rotate
+  override canResize = () => true
   override canEdit = () => false
-  override hideSelectionBoundsFg = () => true
-  override hideResizeHandles = () => true
   override hideRotateHandle = () => true
+  override onResize(shape: FrameShape, info: TLResizeInfo<FrameShape>) {
+    return resizeBox(shape, info, { minWidth: 220, minHeight: 64, maxWidth: 1600, maxHeight: 1400 })
+  }
 
   getDefaultProps(): FrameShape['props'] {
     return { w: 272, h: 120, frameId: '', boardId: '' }
@@ -551,6 +555,81 @@ function InFront() {
       >
         <Cursors agents={state.agents} frames={state.frames} boxes={boxes} />
       </div>
+      <SelectionBar boardId={state.id} />
+    </div>
+  )
+}
+
+/** Actions for what is selected, floating above it. Selecting is high-frequency, so it appears instantly. */
+function SelectionBar({ boardId }: { boardId: string }) {
+  const editor = useEditor()
+  const store = boardStore(boardId)
+  const sel = useValue(
+    'selection-bar',
+    () => {
+      if (!editor.isIn('select.idle')) return null // hidden while dragging, resizing or brushing
+      const shapes = editor.getSelectedShapes()
+      const frames = shapes.filter((s) => s.type === FRAME_TYPE).map((s) => (s as FrameShape).props.frameId)
+      const bounds = editor.getSelectionScreenBounds()
+      if (!shapes.length || !bounds) return null
+      // screen bounds are in window coordinates; this layer starts at the canvas's top-left
+      const vp = editor.getViewportScreenBounds()
+      return { frames, count: shapes.length, x: bounds.x - vp.x + bounds.w / 2, y: bounds.y - vp.y }
+    },
+    [editor],
+  )
+  if (!sel) return null
+  const frames = sel.frames.map((id) => store.get().frames.get(id)).filter((f): f is Frame => Boolean(f && !f.ghost))
+  const titles = frames.map((f) => `“${f.title}”`)
+  const one = frames.length === 1 ? frames[0] : undefined
+  const act = (text: string) => setPromptDraft(text)
+  return (
+    <div
+      className="sel-bar"
+      style={{ left: sel.x, top: Math.max(8, sel.y - 46) }}
+      onPointerDown={(e) => e.stopPropagation()}
+      role="toolbar"
+      aria-label="Aksi untuk yang dipilih"
+    >
+      <span className="num muted" style={{ fontSize: 12, padding: '0 6px 0 4px' }}>
+        {sel.count} dipilih
+      </span>
+      <button type="button" className="ghost" onClick={() => act('')}>
+        Tanya
+      </button>
+      {frames.length >= 2 && (
+        <>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => act(`Bandingkan ${titles.join(' dan ')}: apa persamaan dan perbedaannya?`)}
+          >
+            Bandingkan
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => act(`Ringkas temuan dari ${titles.join(', ')} dalam 3 poin, dengan buktinya.`)}
+          >
+            Ringkas
+          </button>
+        </>
+      )}
+      {one && one.blocks.length > 0 && !one.kind && (
+        <button type="button" className="ghost" onClick={() => void store.fork(one.id)}>
+          Cabangkan
+        </button>
+      )}
+      <span style={{ width: 1, height: 16, background: 'rgba(0,0,0,0.08)' }} />
+      <button
+        type="button"
+        className="ghost"
+        style={{ color: 'var(--down)' }}
+        onClick={() => editor.deleteShapes(editor.getSelectedShapeIds())}
+        title="Hapus (Delete)"
+      >
+        Hapus
+      </button>
     </div>
   )
 }
@@ -731,8 +810,15 @@ function AgentCursor({ agent, to, from }: { agent: Agent; to: { x: number; y: nu
 }
 
 /** Keep tldraw shapes in step with the server board. The server owns frame data; tldraw owns the camera. */
+/** Frames the user is moving or resizing right now: the server's copy is stale until the PATCH lands. */
+const localEdits = new Map<string, number>()
+let syncing = false
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
+
 function sync(editor: Editor, boardId: string, frames: Map<string, Frame>) {
   const want = new Set<TLShapeId>()
+  const moves: Array<{ id: TLShapeId; type: typeof FRAME_TYPE; x: number; y: number }> = []
+  syncing = true
   editor.run(
     () => {
       for (const f of frames.values()) {
@@ -741,15 +827,13 @@ function sync(editor: Editor, boardId: string, frames: Map<string, Frame>) {
         const existing = editor.getShape<FrameShape>(id)
         if (!existing) {
           editor.createShape<FrameShape>({ id, type: FRAME_TYPE, x: f.x, y: f.y, props: { w: f.w, h: f.h, frameId: f.id, boardId } })
-        } else if (existing.props.w !== f.w || existing.props.h !== f.h || (!f.pinned && (existing.x !== f.x || existing.y !== f.y))) {
-          editor.updateShape<FrameShape>({
-            id,
-            type: FRAME_TYPE,
-            x: f.pinned ? existing.x : f.x,
-            y: f.pinned ? existing.y : f.y,
-            props: { ...existing.props, w: f.w, h: f.h },
-          })
+          continue
         }
+        if ((localEdits.get(f.id) ?? 0) > Date.now()) continue
+        if (existing.props.w !== f.w || existing.props.h !== f.h) {
+          editor.updateShape<FrameShape>({ id, type: FRAME_TYPE, props: { ...existing.props, w: f.w, h: f.h } })
+        }
+        if (!f.pinned && (existing.x !== f.x || existing.y !== f.y)) moves.push({ id, type: FRAME_TYPE, x: f.x, y: f.y })
       }
       for (const s of editor.getCurrentPageShapes()) {
         if (s.type === FRAME_TYPE && !want.has(s.id)) editor.deleteShape(s.id)
@@ -757,6 +841,9 @@ function sync(editor: Editor, boardId: string, frames: Map<string, Frame>) {
     },
     { history: 'ignore' },
   )
+  syncing = false
+  // layout moves by the server (tidy, a frame growing) glide instead of jumping: on-screen movement → ease-in-out
+  if (moves.length) editor.animateShapes(moves, { animation: { duration: 420, easing: easeInOut } })
 }
 
 /** Bring one frame into view at a readable zoom and select it. */
@@ -792,7 +879,7 @@ export function Canvas({
   /** While true, the camera keeps every new frame in view (until the user pans or zooms). */
   follow: boolean
   onUserCamera: () => void
-  onSelect: (frameIds: string[]) => void
+  onSelect: (sel: { frames: string[]; notes: string[] }) => void
   onEditor: (e: Editor) => void
 }) {
   const editorRef = useRef<Editor | null>(null)
@@ -826,29 +913,52 @@ export function Canvas({
             editor.user.updateUserPreferences({ colorScheme: 'light' })
             editor.updateInstanceState({ isGridMode: true })
             sync(editor, boardId, boardStore(boardId).get().frames)
-            // The user moving a frame pins it on the server.
+            // The user moving or resizing a frame pins it (and its size) on the server.
             const off = editor.sideEffects.registerAfterChangeHandler('shape', (prev, next, source) => {
-              if (source !== 'user' || next.type !== FRAME_TYPE) return
-              if (prev.x === next.x && prev.y === next.y) return
-              const f = (next as FrameShape).props.frameId
+              if (syncing || source !== 'user' || next.type !== FRAME_TYPE) return
+              const a = prev as FrameShape
+              const b = next as FrameShape
+              const resized = a.props.w !== b.props.w || a.props.h !== b.props.h
+              if (a.x === b.x && a.y === b.y && !resized) return
+              const f = b.props.frameId
+              localEdits.set(f, Date.now() + 1500)
               clearTimeout(moveTimers.get(editor))
               moveTimers.set(
                 editor,
-                window.setTimeout(() => boardStore(boardId).moveFrame(f, next.x, next.y), 250),
+                window.setTimeout(
+                  () =>
+                    boardStore(boardId).moveFrame(
+                      f,
+                      b.x,
+                      b.y,
+                      resized || b.props.w !== a.props.w ? b.props.w : undefined,
+                      resized ? b.props.h : undefined,
+                    ),
+                  250,
+                ),
               )
+            })
+            // Delete/Backspace removes the frame for real (the server owns frames)
+            const offDel = editor.sideEffects.registerAfterDeleteHandler('shape', (shape, source) => {
+              if (syncing || source !== 'user' || shape.type !== FRAME_TYPE) return
+              void boardStore(boardId).removeFrame((shape as FrameShape).props.frameId)
             })
             const offSel = editor.store.listen(
               () => {
-                const ids = editor
-                  .getSelectedShapes()
-                  .filter((s) => s.type === FRAME_TYPE)
-                  .map((s) => (s as FrameShape).props.frameId)
-                onSelect(ids)
+                const shapes = editor.getSelectedShapes()
+                const frames = shapes.filter((s) => s.type === FRAME_TYPE).map((s) => (s as FrameShape).props.frameId)
+                // the user's own sticky notes travel as context too
+                const notes = shapes
+                  .filter((s) => s.type === 'note')
+                  .map((s) => editor.getShapeUtil(s).getText(s)?.trim() ?? '')
+                  .filter(Boolean)
+                onSelect({ frames, notes })
               },
               { scope: 'session' },
             )
             return () => {
               off()
+              offDel()
               offSel()
             }
           }}

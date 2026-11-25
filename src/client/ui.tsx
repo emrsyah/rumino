@@ -172,3 +172,81 @@ export const Icon = {
     </svg>
   ),
 }
+
+/** One simple line icon per playbook (1.5px stroke, currentColor, 16px grid). */
+export function PlaybookIcon({ id }: { id: string }) {
+  const common = {
+    width: 16,
+    height: 16,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.5,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  }
+  switch (id) {
+    case 'arb': // a price falling hard, with the down-arrow
+      return (
+        <svg {...common}>
+          <path d="M2 4 L6 7.5 L8.5 5.5 L13.5 11" />
+          <path d="M10.5 11 H13.5 V8" />
+        </svg>
+      )
+    case 'dd': // a magnifier over a report
+      return (
+        <svg {...common}>
+          <path d="M9 2.5 H3.5 V13.5 H8" />
+          <path d="M5.5 5.5 H8" />
+          <path d="M5.5 8 H7" />
+          <circle cx="11" cy="10" r="2.5" />
+          <path d="M12.8 11.8 L14.5 13.5" />
+        </svg>
+      )
+    case 'dividen': // a stack of coins
+      return (
+        <svg {...common}>
+          <ellipse cx="8" cy="4.5" rx="5" ry="2" />
+          <path d="M3 4.5 V8 C3 9.1 5.2 10 8 10 C10.8 10 13 9.1 13 8 V4.5" />
+          <path d="M3 8 V11.5 C3 12.6 5.2 13.5 8 13.5 C10.8 13.5 13 12.6 13 11.5 V8" />
+        </svg>
+      )
+    case 'asing': // a globe with an arrow crossing it (foreign flow)
+      return (
+        <svg {...common}>
+          <circle cx="7" cy="8" r="5" />
+          <path d="M2 8 H12" />
+          <path d="M7 3 C5.5 5 5.5 11 7 13" />
+          <path d="M11 3.5 L14.5 3.5 L14.5 7" />
+          <path d="M14.5 3.5 L10.5 7.5" />
+        </svg>
+      )
+    case 'grup': // a holding with three members
+      return (
+        <svg {...common}>
+          <rect x="5.75" y="1.75" width="4.5" height="3.5" rx="1" />
+          <rect x="1.75" y="10.75" width="3.5" height="3.5" rx="1" />
+          <rect x="6.25" y="10.75" width="3.5" height="3.5" rx="1" />
+          <rect x="10.75" y="10.75" width="3.5" height="3.5" rx="1" />
+          <path d="M8 5.25 V10.75 M3.5 10.75 V8 H12.5 V10.75" />
+        </svg>
+      )
+    case 'laporan': // a quarterly bar chart
+      return (
+        <svg {...common}>
+          <path d="M2.5 13.5 H13.5" />
+          <path d="M4.5 13.5 V9" />
+          <path d="M7 13.5 V6.5" />
+          <path d="M9.5 13.5 V8" />
+          <path d="M12 13.5 V4" />
+        </svg>
+      )
+    default:
+      return (
+        <svg {...common}>
+          <circle cx="8" cy="8" r="5" />
+        </svg>
+      )
+  }
+}

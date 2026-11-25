@@ -175,11 +175,12 @@ class BoardStore {
   }
 
   fork = (id: string) => this.post('fork', { id }) as Promise<{ ok: boolean; id?: string; error?: string }>
-  ask = (question: string, context: string[] = [], near?: string, parallel?: 'auto' | number) =>
-    this.post('ask', { question, context, near, parallel })
+  ask = (question: string, context: string[] = [], near?: string, parallel?: 'auto' | number, frames: string[] = []) =>
+    this.post('ask', { question, context, near, parallel, frames })
   answer = (questionId: string, answer: string) => this.post('answer', { questionId, answer })
   stop = (agentId?: string) => this.post('stop', { agentId })
-  moveFrame = (id: string, x: number, y: number) => this.post('frames', { id, x, y }, 'PATCH')
+  moveFrame = (id: string, x: number, y: number, w?: number, h?: number) => this.post('frames', { id, x, y, w, h }, 'PATCH')
+  tidy = () => this.post('tidy', {})
   removeFrame = (id: string) => this.post('frames', { id }, 'DELETE')
 }
 

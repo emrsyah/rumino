@@ -196,7 +196,8 @@ export const toolImpls: { [N in ToolName]: (ctx: ToolCtx, input: Input<N>) => Pr
     if (errors.length) return { ok: false, errors }
     const sources = new Set(frame.sources)
     for (const b of blocks) if ('ref' in b) sources.add(ctx.board.refs.get(b.ref)?.tool ?? '')
-    const size = Board.sizeFor(blocks)
+    // a frame the user resized keeps its size; otherwise size it from its blocks
+    const size = frame.userSized ? { w: frame.w, h: frame.h } : Board.sizeFor(blocks)
     const pos = frame.pinned ? { x: frame.x, y: frame.y } : ctx.board.findSpotExcluding(frame.id, size, { x: frame.x, y: frame.y })
     const resolved = blocks.map((b) => templatesIn(b).map((t) => resolveTemplate(t, ctx.board.refs).text))
     const evidence = blocks.map((b) => templatesIn(b).map((t) => refsBehind(t, ctx.board.refs)))

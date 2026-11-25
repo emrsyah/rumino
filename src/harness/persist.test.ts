@@ -72,3 +72,35 @@ describe('runs, fork and arrows', () => {
     expect([...board.arrows.values()]).toHaveLength(0)
   })
 })
+
+describe('selection context, resize and tidy', () => {
+  it('selected frames become context with their text, numbers and data refs', async () => {
+    const { board, orch, agent, ref } = await boardWithChart('ctx')
+    const ctx = orch.ctx(agent)
+    const { frameId } = (await runTool(ctx, 'create_frame', { title: 'Temuan' })) as { frameId: string }
+    await runTool(ctx, 'place', { frameId, blocks: [{ type: 'findings', items: [`Tutup {${ref}.close@last|price}`] }] })
+    const text = board.describeFrames([frameId]).join('\n')
+    expect(text).toContain('Temuan')
+    expect(text).toContain('Tutup 1.935')
+    const chart = [...board.frames.values()].find((f) => f.title === 'Harga')!
+    expect(board.describeFrames([chart.id]).join()).toContain(`${ref} (fetch-daily-transaction)`)
+  })
+
+  it('a frame the user resized keeps its size when an agent places blocks', async () => {
+    const { board, orch, agent, frameId, ref } = await boardWithChart('resize')
+    board.updateFrame(frameId, { w: 800, h: 500, userSized: true })
+    await runTool(orch.ctx(agent), 'place', { frameId, blocks: [{ type: 'candlestick', ref }] })
+    expect(board.frames.get(frameId)).toMatchObject({ w: 800, h: 500 })
+  })
+
+  it('tidy re-packs every frame without overlaps', async () => {
+    const { board, frameId } = await boardWithChart('tidy')
+    board.fork(frameId)
+    board.updateFrame(frameId, { x: 900, y: 900, pinned: true })
+    board.tidy()
+    const fs = [...board.frames.values()]
+    for (const a of fs)
+      for (const b of fs) if (a.id !== b.id) expect(a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y).toBe(false)
+    expect(fs.every((f) => !f.pinned)).toBe(true)
+  })
+})

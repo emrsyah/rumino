@@ -78,3 +78,21 @@ export function useSpotlight(board: string): Spotlight | null {
   const v = useSyncExternalStore(spotlight.subscribe, spotlight.get, () => null)
   return v && v.board === board ? v : null
 }
+
+// ---- prompt draft: canvas actions (selection bar, playbooks) can fill and focus the prompt
+export interface PromptDraft {
+  text: string
+  seq: number
+}
+const draft = store<PromptDraft | null>(null)
+let draftSeq = 0
+export function setPromptDraft(text: string) {
+  draft.set({ text, seq: ++draftSeq })
+}
+/** Subscribe to drafts (the prompt fills itself when a canvas action asks for it). */
+export function onPromptDraft(fn: (d: PromptDraft) => void): () => void {
+  return draft.subscribe(() => {
+    const d = draft.get()
+    if (d) fn(d)
+  })
+}

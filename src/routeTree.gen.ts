@@ -23,6 +23,7 @@ import { Route as ApiBoardsBoardIdHistoryRouteImport } from './routes/api/boards
 import { Route as ApiBoardsBoardIdSnapshotRouteImport } from './routes/api/boards/$boardId/snapshot'
 import { Route as ApiBoardsBoardIdStopRouteImport } from './routes/api/boards/$boardId/stop'
 import { Route as ApiBoardsBoardIdStreamRouteImport } from './routes/api/boards/$boardId/stream'
+import { Route as ApiBoardsBoardIdTidyRouteImport } from './routes/api/boards/$boardId/tidy'
 import { Route as ApiBoardsBoardIdRefsRefIdRouteImport } from './routes/api/boards/$boardId/refs.$refId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -96,6 +97,11 @@ const ApiBoardsBoardIdStreamRoute = ApiBoardsBoardIdStreamRouteImport.update({
   path: '/$boardId/stream',
   getParentRoute: () => ApiBoardsRoute,
 } as any)
+const ApiBoardsBoardIdTidyRoute = ApiBoardsBoardIdTidyRouteImport.update({
+  id: '/$boardId/tidy',
+  path: '/$boardId/tidy',
+  getParentRoute: () => ApiBoardsRoute,
+} as any)
 const ApiBoardsBoardIdRefsRefIdRoute =
   ApiBoardsBoardIdRefsRefIdRouteImport.update({
     id: '/$boardId/refs/$refId',
@@ -118,6 +124,7 @@ export interface FileRoutesByFullPath {
   '/api/boards/$boardId/snapshot': typeof ApiBoardsBoardIdSnapshotRoute
   '/api/boards/$boardId/stop': typeof ApiBoardsBoardIdStopRoute
   '/api/boards/$boardId/stream': typeof ApiBoardsBoardIdStreamRoute
+  '/api/boards/$boardId/tidy': typeof ApiBoardsBoardIdTidyRoute
   '/api/boards/$boardId/refs/$refId': typeof ApiBoardsBoardIdRefsRefIdRoute
 }
 export interface FileRoutesByTo {
@@ -135,6 +142,7 @@ export interface FileRoutesByTo {
   '/api/boards/$boardId/snapshot': typeof ApiBoardsBoardIdSnapshotRoute
   '/api/boards/$boardId/stop': typeof ApiBoardsBoardIdStopRoute
   '/api/boards/$boardId/stream': typeof ApiBoardsBoardIdStreamRoute
+  '/api/boards/$boardId/tidy': typeof ApiBoardsBoardIdTidyRoute
   '/api/boards/$boardId/refs/$refId': typeof ApiBoardsBoardIdRefsRefIdRoute
 }
 export interface FileRoutesById {
@@ -153,6 +161,7 @@ export interface FileRoutesById {
   '/api/boards/$boardId/snapshot': typeof ApiBoardsBoardIdSnapshotRoute
   '/api/boards/$boardId/stop': typeof ApiBoardsBoardIdStopRoute
   '/api/boards/$boardId/stream': typeof ApiBoardsBoardIdStreamRoute
+  '/api/boards/$boardId/tidy': typeof ApiBoardsBoardIdTidyRoute
   '/api/boards/$boardId/refs/$refId': typeof ApiBoardsBoardIdRefsRefIdRoute
 }
 export interface FileRouteTypes {
@@ -172,6 +181,7 @@ export interface FileRouteTypes {
     | '/api/boards/$boardId/snapshot'
     | '/api/boards/$boardId/stop'
     | '/api/boards/$boardId/stream'
+    | '/api/boards/$boardId/tidy'
     | '/api/boards/$boardId/refs/$refId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -189,6 +199,7 @@ export interface FileRouteTypes {
     | '/api/boards/$boardId/snapshot'
     | '/api/boards/$boardId/stop'
     | '/api/boards/$boardId/stream'
+    | '/api/boards/$boardId/tidy'
     | '/api/boards/$boardId/refs/$refId'
   id:
     | '__root__'
@@ -206,6 +217,7 @@ export interface FileRouteTypes {
     | '/api/boards/$boardId/snapshot'
     | '/api/boards/$boardId/stop'
     | '/api/boards/$boardId/stream'
+    | '/api/boards/$boardId/tidy'
     | '/api/boards/$boardId/refs/$refId'
   fileRoutesById: FileRoutesById
 }
@@ -318,6 +330,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiBoardsBoardIdStreamRouteImport
       parentRoute: typeof ApiBoardsRoute
     }
+    '/api/boards/$boardId/tidy': {
+      id: '/api/boards/$boardId/tidy'
+      path: '/$boardId/tidy'
+      fullPath: '/api/boards/$boardId/tidy'
+      preLoaderRoute: typeof ApiBoardsBoardIdTidyRouteImport
+      parentRoute: typeof ApiBoardsRoute
+    }
     '/api/boards/$boardId/refs/$refId': {
       id: '/api/boards/$boardId/refs/$refId'
       path: '/$boardId/refs/$refId'
@@ -337,6 +356,7 @@ interface ApiBoardsRouteChildren {
   ApiBoardsBoardIdSnapshotRoute: typeof ApiBoardsBoardIdSnapshotRoute
   ApiBoardsBoardIdStopRoute: typeof ApiBoardsBoardIdStopRoute
   ApiBoardsBoardIdStreamRoute: typeof ApiBoardsBoardIdStreamRoute
+  ApiBoardsBoardIdTidyRoute: typeof ApiBoardsBoardIdTidyRoute
   ApiBoardsBoardIdRefsRefIdRoute: typeof ApiBoardsBoardIdRefsRefIdRoute
 }
 
@@ -349,6 +369,7 @@ const ApiBoardsRouteChildren: ApiBoardsRouteChildren = {
   ApiBoardsBoardIdSnapshotRoute: ApiBoardsBoardIdSnapshotRoute,
   ApiBoardsBoardIdStopRoute: ApiBoardsBoardIdStopRoute,
   ApiBoardsBoardIdStreamRoute: ApiBoardsBoardIdStreamRoute,
+  ApiBoardsBoardIdTidyRoute: ApiBoardsBoardIdTidyRoute,
   ApiBoardsBoardIdRefsRefIdRoute: ApiBoardsBoardIdRefsRefIdRoute,
 }
 
