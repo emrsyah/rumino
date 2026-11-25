@@ -8,6 +8,10 @@ const TINTS: Record<string, [string, string]> = {
 }
 const NEUTRAL: [string, string] = ['#EDEDEC', '#45464D']
 
+export function tintFor(code: string): [string, string] {
+  return TINTS[code] ?? NEUTRAL
+}
+
 export function AgentTag({ agent }: { agent: Pick<Agent, 'code' | 'name'> }) {
   const [bg, fg] = TINTS[agent.code] ?? NEUTRAL
   return (

@@ -91,7 +91,7 @@ class BoardStore {
     }).then((r) => r.json())
   }
 
-  ask = (question: string, context: string[] = []) => this.post('ask', { question, context })
+  ask = (question: string, context: string[] = [], near?: string) => this.post('ask', { question, context, near })
   answer = (questionId: string, answer: string) => this.post('answer', { questionId, answer })
   stop = (agentId?: string) => this.post('stop', { agentId })
   moveFrame = (id: string, x: number, y: number) => this.post('frames', { id, x, y }, 'PATCH')

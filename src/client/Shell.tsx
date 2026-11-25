@@ -3,8 +3,10 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { Editor } from 'tldraw'
 import type { BrainStatus } from '#/harness/orchestrator'
 import { price } from '#/lib/format'
+import { Toaster, toast } from 'sonner'
+import { celebrate, waveDelay } from './fx'
 import { useBoard } from './store'
-import { AgentTag, Icon, Spinner, StatusText } from './ui'
+import { AgentTag, Check, Icon, Spinner, StatusText } from './ui'
 
 const Canvas = lazy(() => import('./Canvas').then((m) => ({ default: m.Canvas })))
 
@@ -53,8 +55,10 @@ function McpCard({ boardId }: { boardId: string }) {
           wordBreak: 'break-all',
         }}
         onClick={() => {
-          void navigator.clipboard?.writeText(cmd)
-          setCopied(true)
+          void navigator.clipboard
+            ?.writeText(cmd)
+            .then(() => setCopied(true))
+            .catch(() => toast('Tidak bisa menyalin otomatis', { description: cmd }))
           window.setTimeout(() => setCopied(false), 1500)
         }}
         aria-label="Salin perintah untuk menyambungkan Claude Code"
@@ -102,10 +106,37 @@ export function Shell({ boardId }: { boardId: string }) {
   const selectedTitles = selected.map((id) => state.frames.get(id)?.title).filter(Boolean) as string[]
   const empty = state.connected && state.frames.size === 0 && agents.length === 0
 
+  // ---- run clock: from the latest question until every agent of that run is finished
+  const runStart = agents.filter((a) => a.code === 'PR').at(-1)?.startedAt
+  const runAgents = runStart ? agents.filter((a) => a.startedAt >= runStart) : []
+  const live = runAgents.some((a) => a.status === 'running' || a.status === 'queued' || a.status === 'waiting')
+  const runEnd = live ? undefined : Math.max(0, ...runAgents.map((a) => a.endedAt ?? 0)) || undefined
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!live) return
+    const t = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [live])
+  const elapsed = runStart ? Math.max(0, Math.round(((runEnd ?? now) - runStart) / 1000)) : 0
+  const clock = elapsed >= 60 ? `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}` : `${elapsed} dtk`
+
+  // ---- the run just finished cleanly: one light sweep across the board (delight, once per run)
+  const wasLive = useRef(false)
+  useEffect(() => {
+    if (wasLive.current && !live && runAgents.length > 1 && runAgents.every((a) => a.status === 'done')) celebrate()
+    wasLive.current = live
+  }, [live, runAgents])
+
+  // ---- the sent question lifts off the prompt toward the board
+  const [launches, setLaunches] = useState<Array<{ id: number; text: string }>>([])
+  const launchSeq = useRef(0)
   const send = (q = text) => {
     const question = q.trim()
     if (!question) return
     void store.ask(question, selectedTitles)
+    const id = ++launchSeq.current
+    setLaunches((l) => [...l, { id, text: question }])
+    window.setTimeout(() => setLaunches((l) => l.filter((x) => x.id !== id)), 450)
     setText('')
     setFollow(true)
   }
@@ -144,6 +175,13 @@ export function Shell({ boardId }: { boardId: string }) {
   const brain = status.data?.brain
   return (
     <div className="shell">
+      <Toaster
+        position="top-center"
+        offset={56}
+        toastOptions={{
+          style: { fontFamily: 'var(--font)', fontSize: 13, borderRadius: 12, boxShadow: 'var(--shadow-float)', border: 0 },
+        }}
+      />
       <aside className="sidebar" aria-label="Navigasi">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 4px 0 6px' }}>
           {Icon.logo}
@@ -265,10 +303,21 @@ export function Shell({ boardId }: { boardId: string }) {
             >
               <span style={{ display: 'flex' }}>
                 {agents.slice(-5).map((a, i) => (
-                  <span key={a.id} style={{ position: 'relative', marginLeft: i ? 3 : 0 }}>
+                  <span
+                    key={a.id}
+                    className="rm-tag-in"
+                    style={
+                      {
+                        position: 'relative',
+                        marginLeft: i ? 3 : 0,
+                        '--d': `${waveDelay(i, Math.min(agents.length, 5), 160)}ms`,
+                      } as React.CSSProperties
+                    }
+                  >
                     <AgentTag agent={a} />
                     {(a.status === 'running' || a.status === 'waiting' || a.status === 'failed') && (
                       <span
+                        className="rm-dot"
                         style={{
                           position: 'absolute',
                           right: -2,
@@ -284,14 +333,29 @@ export function Shell({ boardId }: { boardId: string }) {
                   </span>
                 ))}
               </span>
-              <span className="num" style={{ fontSize: 12 }}>
-                {running > 0 ? `${running} berjalan` : `${agents.length} agen`}
-              </span>
-              {running > 0 && <Spinner />}
+              {live ? (
+                <span className="num" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {running > 0 ? `${running} berjalan` : 'menunggu'} · {clock}
+                  <Spinner />
+                </span>
+              ) : (
+                <span
+                  key={`done-${runStart}`}
+                  className="num"
+                  style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  {runStart && (
+                    <span className="rm-icon-in" style={{ color: 'var(--up)' }}>
+                      <Check />
+                    </span>
+                  )}
+                  {runStart ? `Selesai · ${runAgents.length} agen · ${clock}` : `${agents.length} agen`}
+                </span>
+              )}
             </button>
           )}
           {waitingFrame && (
-            <button type="button" className="btn" style={{ color: '#A1490C' }} onClick={() => focusFrame(waitingFrame.id)}>
+            <button type="button" className="btn rm-attn" style={{ color: '#A1490C' }} onClick={() => focusFrame(waitingFrame.id)}>
               <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--wait)' }} />
               <span className="num">{waiting > 1 ? `${waiting} menunggu kamu` : 'Menunggu kamu'}</span>
             </button>
@@ -307,7 +371,17 @@ export function Shell({ boardId }: { boardId: string }) {
               {Icon.stop}Hentikan <span className="kbd">Esc</span>
             </button>
           )}
-          <button type="button" className="btn-primary" onClick={() => navigator.clipboard?.writeText(window.location.href)}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              const url = window.location.href
+              navigator.clipboard
+                .writeText(url)
+                .then(() => toast('Tautan papan disalin', { description: 'Siapa pun yang membukanya melihat papan ini secara langsung.' }))
+                .catch(() => toast('Tidak bisa menyalin otomatis', { description: url }))
+            }}
+          >
             Salin tautan
           </button>
         </header>
@@ -335,8 +409,14 @@ export function Shell({ boardId }: { boardId: string }) {
                   </span>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {SUGGESTIONS.map((s) => (
-                    <button key={s} type="button" className="suggest" onClick={() => send(s)}>
+                  {SUGGESTIONS.map((s, i) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className="suggest rm-suggest"
+                      style={{ '--d': `${120 + waveDelay(i, SUGGESTIONS.length, 180)}ms` } as React.CSSProperties}
+                      onClick={() => send(s)}
+                    >
                       {s}
                     </button>
                   ))}
@@ -388,6 +468,11 @@ export function Shell({ boardId }: { boardId: string }) {
               send()
             }}
           >
+            {launches.map((l) => (
+              <span key={l.id} className="rm-launch" aria-hidden="true">
+                {l.text}
+              </span>
+            ))}
             {selectedTitles.length > 0 && (
               <div style={{ display: 'flex', gap: 6, padding: '6px 6px 0 8px', flexWrap: 'wrap' }}>
                 {selectedTitles.map((t) => (

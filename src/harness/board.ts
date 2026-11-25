@@ -34,6 +34,9 @@ export interface Frame {
   credits: number
   pinned: boolean // the user moved it, layout must not touch it
   ghost?: { prompt: string } // an unexplored suggestion
+  /** 'prompt': a question someone asked, shown as a card where the work starts */
+  kind?: 'prompt'
+  askedAt?: number
   question?: Question
 }
 

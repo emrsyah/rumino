@@ -1,0 +1,356 @@
+/* Rumino motion. Rules (Emil Kowalski, see .claude/skills/animate + choreograph):
+   - Nothing animates on high-frequency or keyboard actions (pan, zoom, select, typing, shortcuts).
+   - One entrance per container; staggers only on rare moments (a board building itself).
+   - transform/opacity (+ clip-path, stroke-dashoffset, filter blur < 20px) only. No ease-in.
+   - Reduced motion: keep opacity, drop movement. */
+
+:root {
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  /* easeOutBack (easings.net): a small overshoot for things that "land" */
+  --ease-out-back: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ---- frames: one entrance per frame (rare: once per agent per run) ---- */
+.rm-enter {
+  animation: rm-frame-in 380ms var(--ease-out) both;
+}
+@keyframes rm-frame-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+    filter: blur(4px);
+  }
+}
+
+/* a block arriving in an already-visible frame: a different event, so it gets its own small entrance */
+.rm-block-in {
+  animation: rm-block-in 280ms var(--ease-out) both;
+}
+@keyframes rm-block-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* findings are "written": items overlap in, shrinking gaps (set --d per item) */
+.rm-line-in {
+  animation: rm-line-in 320ms var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-line-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(2px);
+  }
+}
+
+/* ---- chart first draw (explanation; once per data ref) ---- */
+.rm-candle {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: rm-candle-in 420ms var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-candle-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scaleY(0.6);
+  }
+}
+.rm-flag {
+  animation: rm-flag-in 360ms var(--ease-out-back) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-flag-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+.rm-fade {
+  animation: rm-fade 260ms ease both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-fade {
+  from {
+    opacity: 0;
+  }
+}
+.rm-pop {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: rm-pop 340ms var(--ease-out-back) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+.rm-slide-in-left {
+  animation: rm-slide-in-left 320ms var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+/* ---- arrows draw from source to target (spatial: shows what led to what) ---- */
+.rm-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: rm-draw 620ms var(--ease-in-out) forwards;
+}
+@keyframes rm-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ---- agent cursors glide between frames (moving on screen → ease-in-out) ---- */
+.rm-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 1px;
+  transition:
+    transform 700ms var(--ease-in-out),
+    opacity 200ms ease;
+  will-change: transform;
+}
+.rm-cursor[data-state='enter'] {
+  animation: rm-pop-html 300ms var(--ease-out-back) both;
+}
+.rm-cursor-label {
+  margin-top: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font: 500 10.5px/1.3 var(--font);
+  white-space: nowrap;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 2px 6px -2px rgba(0, 0, 0, 0.15);
+}
+@keyframes rm-pop-html {
+  from {
+    opacity: 0;
+    transform: var(--at) scale(0.85);
+  }
+}
+
+/* ---- header ---- */
+.rm-tag-in {
+  display: inline-flex;
+  animation: rm-tag-in 260ms var(--ease-out-back) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-tag-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.9);
+  }
+}
+.rm-dot {
+  transition: background-color 200ms ease;
+}
+/* icon swap (Jakub Krehel): scale 0.25→1, opacity, blur 4px→0 */
+.rm-icon-in {
+  display: inline-flex;
+  animation: rm-icon-in 300ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+@keyframes rm-icon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.25);
+    filter: blur(4px);
+  }
+}
+
+/* "Menunggu kamu": arrives with a pop, then an attention ring that waits 2.5s and repeats rarely */
+.rm-attn {
+  position: relative;
+  animation: rm-tag-in 280ms var(--ease-out-back) both;
+}
+.rm-attn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2px var(--wait);
+  opacity: 0;
+  pointer-events: none;
+  animation: rm-ring 6s var(--ease-out) 2.5s infinite;
+}
+@keyframes rm-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  18% {
+    opacity: 0;
+    transform: scale(1.22, 1.5);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22, 1.5);
+  }
+}
+
+/* question strip inside a frame */
+.rm-ask-in {
+  animation: rm-ask-in 300ms var(--ease-out) both;
+}
+@keyframes rm-ask-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* ---- run finished: one light sweep across the board, in reading order (delight, once per run) ---- */
+.frame {
+  position: relative;
+}
+.frame[data-celebrate='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+      105deg,
+      transparent 40%,
+      rgba(0, 107, 205, 0.09) 48%,
+      rgba(255, 255, 255, 0.65) 50%,
+      rgba(0, 107, 205, 0.09) 52%,
+      transparent 60%
+    )
+    no-repeat;
+  background-size: 300% 100%;
+  background-position: 100% 0;
+  animation: rm-sweep 900ms var(--ease-in-out) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes rm-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+/* ---- dragging a frame: it lifts (tactile), settles on drop ---- */
+.frame {
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+.frame[data-lifting='true'] {
+  transform: scale(1.012);
+  box-shadow: var(--shadow-float);
+}
+
+/* ---- prompt: the sent question lifts off toward the board ---- */
+.rm-launch {
+  position: absolute;
+  left: 14px;
+  right: 50px;
+  top: 8px;
+  pointer-events: none;
+  font: 400 14px/1.4 var(--font);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: rm-launch 420ms var(--ease-out) forwards;
+}
+@keyframes rm-launch {
+  to {
+    opacity: 0;
+    transform: translateY(-36px) scale(0.98);
+    filter: blur(2px);
+  }
+}
+
+/* ---- popover (provenance): origin-aware, scales from its trigger ---- */
+.rm-popover {
+  position: absolute;
+  z-index: 20;
+  transform-origin: var(--origin, 0% 100%);
+  animation: rm-popover-in 180ms var(--ease-out) both;
+}
+@keyframes rm-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* empty state: first-run only, suggestions overlap in */
+.rm-suggest {
+  animation: rm-line-in 360ms var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+
+/* linked highlight between news items and chart flags */
+.rm-news-item {
+  border-radius: 8px;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  transition: background-color 150ms ease;
+}
+.rm-news-item[data-hot='true'] {
+  background: var(--accent-tint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rm-enter,
+  .rm-block-in,
+  .rm-line-in,
+  .rm-candle,
+  .rm-flag,
+  .rm-pop,
+  .rm-slide-in-left,
+  .rm-tag-in,
+  .rm-icon-in,
+  .rm-attn,
+  .rm-ask-in,
+  .rm-popover,
+  .rm-suggest {
+    animation-name: rm-fade;
+    animation-delay: 0ms;
+  }
+  .rm-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .rm-cursor {
+    transition: opacity 200ms ease;
+  }
+  .rm-attn::after,
+  .frame[data-celebrate='true']::after {
+    animation: none;
+    display: none;
+  }
+  .frame[data-lifting='true'] {
+    transform: none;
+  }
+  .rm-launch {
+    animation: rm-fade-out 200ms ease forwards;
+  }
+  @keyframes rm-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+}

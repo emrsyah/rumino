@@ -1,0 +1,61 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
+
+// Tiny client-side stores for motion and cross-highlighting.
+
+// ---- first time: animate an entrance once, never again when tldraw remounts an off-screen shape
+const seen = new Set<string>()
+export function useFirstTime(key: string): boolean {
+  // decided at mount, recorded after commit (safe under StrictMode double render)
+  const [first] = useState(() => !seen.has(key))
+  useEffect(() => {
+    seen.add(key)
+  }, [key])
+  return first
+}
+
+function store<T>(initial: T) {
+  let value = initial
+  const listeners = new Set<() => void>()
+  return {
+    get: () => value,
+    set: (v: T) => {
+      value = v
+      for (const l of listeners) l()
+    },
+    subscribe: (l: () => void) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+  }
+}
+
+// ---- linked highlight: hovering news item n lights chart flag n, and back
+const hot = store<{ board: string; n: number } | null>(null)
+export function setHot(board: string, n: number | null) {
+  hot.set(n === null ? null : { board, n })
+}
+export function useHot(board: string): number | null {
+  const v = useSyncExternalStore(hot.subscribe, hot.get, () => null)
+  return v && v.board === board ? v.n : null
+}
+
+// ---- run finished: one sweep across the board
+const celebration = store(0)
+export function celebrate() {
+  celebration.set(Date.now())
+  window.setTimeout(() => celebration.set(0), 2200)
+}
+export function useCelebrating(): boolean {
+  return useSyncExternalStore(
+    celebration.subscribe,
+    () => celebration.get() > 0,
+    () => false,
+  )
+}
+
+/** Delays that shrink as the group goes on (ease-out applied to the delays): reads as a wave, not a metronome. */
+export function waveDelay(i: number, n: number, total: number): number {
+  if (n <= 1) return 0
+  const t = i / (n - 1)
+  return Math.round(total * (1 - (1 - t) ** 2))
+}

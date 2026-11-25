@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef } from 'react'
+import { type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
 import {
   type Editor,
   HTMLContainer,
@@ -13,9 +13,10 @@ import {
   useValue,
 } from 'tldraw'
 import type { Agent, Arrow, Frame } from '#/harness/board'
-import { BlockView } from './blocks'
+import { BlockView, useDataRef } from './blocks'
+import { useCelebrating, useFirstTime } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
-import { AgentTag, StatusText } from './ui'
+import { AgentTag, Check, StatusText, tintFor } from './ui'
 
 const FRAME_TYPE = 'rm-frame'
 
@@ -29,18 +30,144 @@ type FrameShape = TLShape<typeof FRAME_TYPE>
 
 export const shapeIdFor = (frameId: string): TLShapeId => createShapeId(frameId)
 
-function FrameCard({ boardId, frameId, selected }: { boardId: string; frameId: string; selected: boolean }) {
+const time = (t?: number) =>
+  t ? new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }) : ''
+
+/** Where a frame's numbers come from: tool, parameters, when, and the first rows. Opens from the source line. */
+function Provenance({ boardId, frame, onClose }: { boardId: string; frame: Frame; onClose: () => void }) {
+  const ref = useRef<HTMLElement>(null)
+  const refIds = [...new Set(frame.blocks.flatMap((b) => ('ref' in b ? [b.ref] : [])))]
+  const [active, setActive] = useState(refIds[0])
+  const q = useDataRef(boardId, active)
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+  const r = q.data
+  const cols = r ? Object.keys(r.fields).slice(0, 6) : []
+  return (
+    <section
+      ref={ref}
+      className="rm-popover"
+      aria-label="Sumber data"
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      style={
+        {
+          left: 8,
+          bottom: 40,
+          width: Math.min(420, frame.w + 120),
+          maxHeight: 280,
+          overflow: 'auto',
+          padding: 12,
+          background: '#fff',
+          borderRadius: 12,
+          boxShadow: 'var(--shadow-float)',
+          fontSize: 12,
+        } as CSSProperties
+      }
+    >
+      <div style={{ display: 'flex', gap: 4, marginBottom: 8, flexWrap: 'wrap' }}>
+        {refIds.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className="ghost mono"
+            aria-pressed={id === active}
+            style={{ height: 24, fontSize: 11, background: id === active ? 'rgba(0,0,0,0.06)' : undefined }}
+            onClick={() => setActive(id)}
+          >
+            {id}
+          </button>
+        ))}
+      </div>
+      {!r ? (
+        <span className="skel" style={{ display: 'block', height: 60 }} />
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '72px 1fr', rowGap: 4, columnGap: 8 }}>
+            <span className="muted">Tool</span>
+            <span className="mono">{r.tool}</span>
+            <span className="muted">Parameter</span>
+            <span className="mono" style={{ wordBreak: 'break-all' }}>
+              {JSON.stringify(r.params)}
+            </span>
+            <span className="muted">Sumber</span>
+            <span>
+              {r.source === 'fixture' ? 'Data fiktif' : r.source === 'mcp' ? 'Sectors MCP' : `Turunan dari ${r.lineage?.from.join(', ')}`}
+            </span>
+            <span className="muted">Diambil</span>
+            <span className="num">
+              {new Date(r.fetchedAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' })} WIB ·{' '}
+              {r.rows.length} baris
+            </span>
+          </div>
+          <table className="num" style={{ borderCollapse: 'collapse', width: '100%', fontSize: 11 }}>
+            <thead>
+              <tr>
+                {cols.map((c) => (
+                  <th
+                    key={c}
+                    style={{
+                      textAlign: 'left',
+                      fontWeight: 500,
+                      color: 'var(--ink-3)',
+                      padding: '4px 6px',
+                      borderBottom: '1px solid var(--hair)',
+                    }}
+                  >
+                    {c}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {r.rows.slice(-6).map((row, i) => (
+                <tr key={i}>
+                  {cols.map((c) => (
+                    <td
+                      key={c}
+                      className="mono"
+                      style={{ padding: '3px 6px', borderBottom: '1px solid rgba(0,0,0,0.04)', whiteSpace: 'nowrap' }}
+                    >
+                      {String(row[c] ?? '')}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; frameId: string; selected: boolean; lifting: boolean }) {
   const frame = useFrame(boardId, frameId)
   const store = boardStore(boardId)
   const agent = useAgent(boardId, frame?.agentId)
+  // one entrance per frame, never replayed when tldraw remounts an off-screen shape
+  const first = useFirstTime(`frame:${frameId}`)
+  const celebrating = useCelebrating()
+  const [showSource, setShowSource] = useState(false)
   if (!frame) return null
+  const enter = first ? ' rm-enter' : ''
   if (frame.ghost) {
     return (
       <button
         type="button"
-        className="ghost-frame rm-enter"
+        className={`ghost-frame${enter}`}
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => store.ask(frame.ghost?.prompt ?? frame.title, [frame.id])}
+        onClick={() => store.ask(frame.ghost?.prompt ?? frame.title, [], frame.id)}
       >
         <svg
           width="12"
@@ -59,9 +186,39 @@ function FrameCard({ boardId, frameId, selected }: { boardId: string; frameId: s
       </button>
     )
   }
+  if (frame.kind === 'prompt') {
+    return (
+      <div
+        className={`frame${enter}${selected ? ' is-selected' : ''}`}
+        data-lifting={lifting}
+        style={{ justifyContent: 'center', padding: '0 14px', gap: 3 }}
+      >
+        <span className="num muted" style={{ fontSize: 11.5 }}>
+          Kamu · {time(frame.askedAt)}
+        </span>
+        <span
+          style={{
+            fontSize: 14,
+            fontWeight: 500,
+            letterSpacing: '-0.005em',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {frame.title}
+        </span>
+      </div>
+    )
+  }
   const q = frame.question
   return (
-    <div className={`frame rm-enter${selected ? ' is-selected' : ''}`}>
+    <div
+      className={`frame${enter}${selected ? ' is-selected' : ''}`}
+      data-lifting={lifting}
+      data-celebrate={celebrating}
+      style={{ '--d': `${Math.min(520, Math.max(0, frame.x) / 3 + Math.max(0, frame.y) / 8)}ms` } as CSSProperties}
+    >
       <div className="frame-head">
         {agent && <AgentTag agent={agent} />}
         <span style={{ fontWeight: 500 }}>{frame.title}</span>
@@ -76,11 +233,17 @@ function FrameCard({ boardId, frameId, selected }: { boardId: string; frameId: s
           </div>
         )}
         {frame.blocks.map((b, i) => (
-          <BlockView key={`${frame.id}-${i}-${b.type}`} boardId={boardId} block={b} resolved={frame.resolved?.[i] ?? []} />
+          <BlockView
+            key={`${frame.id}-${i}-${b.type}`}
+            motionKey={`${frame.id}-${i}-${b.type}`}
+            boardId={boardId}
+            block={b}
+            resolved={frame.resolved?.[i] ?? []}
+          />
         ))}
       </div>
       {q && !q.answer && (
-        <div className="ask-strip" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="ask-strip rm-ask-in" onPointerDown={(e) => e.stopPropagation()}>
           <span style={{ fontSize: 13, lineHeight: '18px', textWrap: 'pretty' }}>{q.text}</span>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {q.options.map((o, i) => (
@@ -91,11 +254,55 @@ function FrameCard({ boardId, frameId, selected }: { boardId: string; frameId: s
           </div>
         </div>
       )}
-      {frame.sources.length > 0 && (
-        <div className="frame-foot">
-          <span className="mono muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {frame.sources.join(' · ')}
-          </span>
+      {(frame.sources.length > 0 || q?.answer) && (
+        <div className="frame-foot" style={{ position: 'relative' }}>
+          {frame.sources.length > 0 && (
+            <button
+              type="button"
+              className="ghost mono"
+              aria-expanded={showSource}
+              title="Lihat sumber data"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setShowSource((v) => !v)}
+              style={{
+                height: 24,
+                padding: '0 6px',
+                marginLeft: -6,
+                fontSize: 11,
+                color: 'var(--ink-3)',
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {frame.sources.join(' · ')}
+            </button>
+          )}
+          {q?.answer && (
+            <span
+              className="rm-pop"
+              style={
+                {
+                  marginLeft: 'auto',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  height: 20,
+                  padding: '0 7px',
+                  borderRadius: 6,
+                  background: 'rgba(0,0,0,0.045)',
+                  color: 'var(--ink-2)',
+                  fontSize: 11.5,
+                } as CSSProperties
+              }
+            >
+              <span className="rm-icon-in">
+                <Check />
+              </span>
+              {q.answer}
+            </span>
+          )}
+          {showSource && <Provenance boardId={boardId} frame={frame} onClose={() => setShowSource(false)} />}
         </div>
       )}
     </div>
@@ -119,9 +326,11 @@ class FrameShapeUtil extends ShapeUtil<FrameShape> {
   }
   component(shape: FrameShape) {
     const selected = this.editor.getSelectedShapeIds().includes(shape.id)
+    // tactile: a frame lifts while it is dragged and settles on drop
+    const lifting = selected && this.editor.isIn('select.translating')
     return (
-      <HTMLContainer style={{ width: shape.props.w, height: shape.props.h, pointerEvents: 'all' }}>
-        <FrameCard boardId={shape.props.boardId} frameId={shape.props.frameId} selected={selected} />
+      <HTMLContainer style={{ width: shape.props.w, height: shape.props.h, pointerEvents: 'all', overflow: 'visible' }}>
+        <FrameCard boardId={shape.props.boardId} frameId={shape.props.frameId} selected={selected} lifting={lifting} />
       </HTMLContainer>
     )
   }
@@ -136,19 +345,14 @@ const shapeUtils = [FrameShapeUtil]
 const BoardIdContext = createContext('')
 const moveTimers = new WeakMap<Editor, number>()
 
-function BoardLinks() {
-  const arrows = useBoard(useContext(BoardIdContext)).state.arrows
-  return <Links arrows={arrows} />
-}
-const components = { OnTheCanvas: BoardLinks }
+type Box = { x: number; y: number; w: number; h: number }
 
-/** Arrows between frames, drawn in page space so they follow frames while dragged. */
-function Links({ arrows }: { arrows: Arrow[] }) {
+function useFrameBoxes(): Record<string, Box> {
   const editor = useEditor()
-  const boxes = useValue(
+  return useValue(
     'frame-boxes',
     () => {
-      const out: Record<string, { x: number; y: number; w: number; h: number }> = {}
+      const out: Record<string, Box> = {}
       for (const s of editor.getCurrentPageShapes()) {
         if (s.type !== FRAME_TYPE) continue
         const p = (s as FrameShape).props
@@ -158,6 +362,63 @@ function Links({ arrows }: { arrows: Arrow[] }) {
     },
     [editor],
   )
+}
+
+function OnCanvas() {
+  const { state } = useBoard(useContext(BoardIdContext))
+  const boxes = useFrameBoxes()
+  return (
+    <>
+      <Links arrows={state.arrows} boxes={boxes} />
+      <Cursors agents={state.agents} frames={state.frames} boxes={boxes} />
+    </>
+  )
+}
+const components = { OnTheCanvas: OnCanvas }
+
+function ArrowPath({ a, d, labelAt }: { a: Arrow; d: string; labelAt: { x: number; y: number } }) {
+  // arrows draw from source to target the first time they appear
+  const first = useFirstTime(`arrow:${a.id}`)
+  const dashed = a.kind === 'evidence'
+  return (
+    <g>
+      <path
+        d={d}
+        pathLength={dashed ? undefined : 1}
+        className={first ? (dashed ? 'rm-fade' : 'rm-draw') : undefined}
+        fill="none"
+        stroke="#B4B5BB"
+        strokeWidth={1.5}
+        strokeDasharray={dashed ? '3 3' : undefined}
+      />
+      <path
+        d={d}
+        fill="none"
+        stroke="transparent"
+        markerEnd="url(#rm-head)"
+        className={first ? 'rm-fade' : undefined}
+        style={{ '--d': '480ms' } as CSSProperties}
+      />
+      {a.label && (
+        <text
+          x={labelAt.x}
+          y={labelAt.y}
+          fontSize="11"
+          fill="#6E6F78"
+          textAnchor="middle"
+          fontFamily="var(--font)"
+          className={first ? 'rm-fade' : undefined}
+          style={{ '--d': '300ms' } as CSSProperties}
+        >
+          {a.label}
+        </text>
+      )}
+    </g>
+  )
+}
+
+/** Arrows between frames, drawn in page space so they follow frames while dragged. */
+function Links({ arrows, boxes }: { arrows: Arrow[]; boxes: Record<string, Box> }) {
   return (
     <svg style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
       <defs>
@@ -181,31 +442,59 @@ function Links({ arrows }: { arrows: Arrow[] }) {
           ? `C ${(p1.x + p2.x) / 2} ${p1.y}, ${(p1.x + p2.x) / 2} ${p2.y},`
           : `C ${p1.x} ${(p1.y + p2.y) / 2}, ${p2.x} ${(p1.y + p2.y) / 2},`
         return (
-          <g key={a.id}>
-            <path
-              d={`M ${p1.x} ${p1.y} ${mid} ${p2.x} ${p2.y}`}
-              fill="none"
-              stroke="#B4B5BB"
-              strokeWidth={1.5}
-              strokeDasharray={a.kind === 'evidence' ? '3 3' : undefined}
-              markerEnd="url(#rm-head)"
-            />
-            {a.label && (
-              <text
-                x={(p1.x + p2.x) / 2}
-                y={(p1.y + p2.y) / 2 - 6}
-                fontSize="11"
-                fill="#6E6F78"
-                textAnchor="middle"
-                fontFamily="var(--font)"
-              >
-                {a.label}
-              </text>
-            )}
-          </g>
+          <ArrowPath
+            key={a.id}
+            a={a}
+            d={`M ${p1.x} ${p1.y} ${mid} ${p2.x} ${p2.y}`}
+            labelAt={{ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 6 }}
+          />
         )
       })}
     </svg>
+  )
+}
+
+/** Live agent cursors: each working agent's pointer glides to the frame it is working on. */
+function Cursors({ agents, frames, boxes }: { agents: Agent[]; frames: Map<string, Frame>; boxes: Record<string, Box> }) {
+  const all = [...frames.values()]
+  const prompt = all.filter((f) => f.kind === 'prompt').at(-1)
+  const active = agents.filter((a) => a.status === 'running' || a.status === 'waiting' || a.status === 'queued')
+  return (
+    <>
+      {active.map((a, i) => {
+        const own = all.filter((f) => f.agentId === a.id && !f.ghost).at(-1)
+        const box = (own && boxes[own.id]) || (prompt && boxes[prompt.id])
+        if (!box) return null
+        // a small per-agent offset so cursors never stack exactly
+        const jitter = ((a.id.charCodeAt(a.id.length - 1) % 7) - 3) * 6
+        const x = own ? box.x + box.w * 0.62 + jitter : box.x + 40 + i * 26
+        const y = own ? (a.status === 'waiting' ? box.y + box.h - 52 : box.y + Math.min(box.h * 0.5, 160) + jitter) : box.y + box.h + 14
+        const [bg, fg] = tintFor(a.code)
+        const at = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
+        return (
+          <div
+            key={a.id}
+            className="rm-cursor"
+            data-state="enter"
+            style={{ transform: at, '--at': at } as CSSProperties}
+            aria-hidden="true"
+          >
+            <svg width="14" height="16" viewBox="0 0 14 16">
+              <path
+                d="M1 1 L1 13 L4.5 9.8 L7 15 L9 14.2 L6.6 9 L11.5 9 Z"
+                fill={fg}
+                stroke="#fff"
+                strokeWidth="1.2"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="rm-cursor-label" style={{ background: bg, color: fg }}>
+              {a.name}
+            </span>
+          </div>
+        )
+      })}
+    </>
   )
 }
 

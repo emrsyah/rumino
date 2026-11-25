@@ -64,8 +64,22 @@ export class Orchestrator {
   }
 
   /** Start a run for a user question: one planner agent that may spawn workers. */
-  ask(question: string, context: string[] = []) {
+  ask(question: string, context: string[] = [], near?: string) {
     if (!this.board.prompt) this.board.setMeta(question.slice(0, 60), question)
+    // The question becomes a card on the board. A clicked ghost suggestion turns into it in place.
+    const ghost = near ? this.board.frames.get(near) : undefined
+    const size = { w: 360, h: 64 }
+    let pos: { x: number; y: number } | undefined
+    if (ghost?.ghost) {
+      pos = { x: ghost.x, y: ghost.y }
+      this.board.removeFrame(ghost.id)
+    }
+    const card = this.board.createFrame('user', question, size, ghost ? undefined : near)
+    this.board.updateFrame(card.id, {
+      kind: 'prompt',
+      askedAt: Date.now(),
+      ...(pos ? this.board.findSpotExcluding(card.id, size, pos) : {}),
+    })
     const id = this.addAgent({
       code: 'PR',
       name: 'Perencana',

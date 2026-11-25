@@ -1,7 +1,8 @@
-import { useId, useMemo, useState } from 'react'
+import { type CSSProperties, useId, useMemo, useState } from 'react'
 import type { BlockOf } from '#/harness/blocks'
 import type { Row } from '#/harness/data/sources'
 import { dayDate, lot, pct, price, shortDate, signedInt } from '#/lib/format'
+import { setHot, useFirstTime, useHot, waveDelay } from '../fx'
 
 // IDX price chart. Everything here is computed from the data ref: the agent only
 // says which dates are ARA/ARB/events/suspended and which range to highlight.
@@ -30,9 +31,15 @@ function niceStep(span: number, target = 3) {
   return (n >= 5 ? 5 : n >= 2.5 ? 2.5 : n >= 2 ? 2 : 1) * pow
 }
 
-export function Candlestick({ block, rows }: { block: BlockOf<'candlestick'>; rows: Row[] }) {
+export function Candlestick({ block, rows, boardId }: { block: BlockOf<'candlestick'>; rows: Row[]; boardId: string }) {
   const hatchId = useId().replace(/:/g, '')
   const [hover, setHover] = useState<number | null>(null)
+  // First draw is an explanation (once per data ref): candles sweep in left→right with
+  // shrinking gaps, then flags drop, the range fades in and its label lands.
+  const intro = useFirstTime(`chart:${boardId}:${block.ref}`)
+  const hotN = useHot(boardId)
+  const fx = (cls: string, delay: number) => (intro ? { className: cls, style: { '--d': `${delay}ms` } as CSSProperties } : {})
+  const SWEEP = 520
 
   const m = useMemo(() => {
     const candles = rows.map((r) => ({
@@ -163,8 +170,14 @@ export function Candlestick({ block, rows }: { block: BlockOf<'candlestick'>; ro
             <rect key={d} x={8 + slot * i} y={P_TOP} width={slot} height={V_BOT - P_TOP} fill={`url(#${hatchId})`} />
           )
         })}
+        {block.events.map((ev) => {
+          const i = dateIndex.get(ev.date)
+          return i === undefined || hotN !== ev.n ? null : (
+            <rect key={`hot-${ev.n}`} x={8 + slot * i} y={P_TOP} width={slot} height={V_BOT - P_TOP} fill="rgba(0,107,205,0.1)" />
+          )
+        })}
         {rangeBox && (
-          <g>
+          <g {...fx('rm-fade', SWEEP + 80)}>
             <rect x={rangeBox.x0} y={P_TOP} width={rangeBox.x1 - rangeBox.x0} height={V_BOT - P_TOP} fill="rgba(0,107,205,0.06)" />
             <line x1={rangeBox.x0} x2={rangeBox.x0} y1={P_TOP} y2={V_BOT} stroke="var(--accent)" />
             <line x1={rangeBox.x1} x2={rangeBox.x1} y1={P_TOP} y2={V_BOT} stroke="var(--accent)" />
@@ -180,11 +193,17 @@ export function Candlestick({ block, rows }: { block: BlockOf<'candlestick'>; ro
           const bh = Math.max(1.5, yOf(Math.min(c.open, c.close)) - top)
           const vh = (c.volume / m.vMax) * (V_BOT - V_TOP - 4)
           return (
-            <g key={c.date} opacity={hover !== null && hover !== i ? 0.55 : 1}>
+            <g key={c.date} opacity={hover !== null && hover !== i ? 0.55 : 1} {...fx('rm-candle', waveDelay(i, candles.length, SWEEP))}>
               <line x1={x} x2={x} y1={yOf(c.high)} y2={yOf(c.low)} stroke={col} />
               <rect x={x - bodyW / 2} y={top} width={bodyW} height={bh} rx={1.5} fill={col} />
               <rect x={x - bodyW / 2} y={V_BOT - vh} width={bodyW} height={vh} rx={1.5} fill={col} opacity={0.32} />
-              {markers.get(c.date) === 'ara' && <path d={`M${x} ${yOf(c.low) + 5} l3.8 6 h-7.6 Z`} fill="var(--up)" />}
+              {markers.get(c.date) === 'ara' && (
+                <path
+                  d={`M${x} ${yOf(c.low) + 5} l3.8 6 h-7.6 Z`}
+                  fill="var(--up)"
+                  {...fx('rm-pop', waveDelay(i, candles.length, SWEEP) + 220)}
+                />
+              )}
             </g>
           )
         })}
@@ -193,7 +212,14 @@ export function Candlestick({ block, rows }: { block: BlockOf<'candlestick'>; ro
           const i = first ? dateIndex.get(first.date) : undefined
           if (i === undefined || !first) return null
           return (
-            <text x={xOf(i) + 6} y={yOf(candles[i].low) + 11} fontSize="9.5" fontWeight="500" fill="var(--ink-2)">
+            <text
+              x={xOf(i) + 6}
+              y={yOf(candles[i].low) + 11}
+              fontSize="9.5"
+              fontWeight="500"
+              fill="var(--ink-2)"
+              {...fx('rm-fade', waveDelay(i, candles.length, SWEEP) + 260)}
+            >
               ARA
             </text>
           )
@@ -203,10 +229,30 @@ export function Candlestick({ block, rows }: { block: BlockOf<'candlestick'>; ro
           if (i === undefined) return null
           const x = xOf(i)
           const c = candles[i]
+          const isHot = hotN === ev.n
           return (
-            <g key={ev.n}>
-              <line x1={x} x2={x} y1={15} y2={c ? Math.max(15, yOf(c.high) - 2) : 22} stroke="#C9CACF" />
-              <rect x={x - 6} y={2} width={12} height={13} rx={3} fill="var(--ink)" />
+            <g
+              key={ev.n}
+              {...fx('rm-flag', SWEEP + 40 + (ev.n - 1) * 60)}
+              onPointerEnter={() => setHot(boardId, ev.n)}
+              onPointerLeave={() => setHot(boardId, null)}
+              style={{ ...fx('rm-flag', SWEEP + 40 + (ev.n - 1) * 60).style, cursor: 'default' }}
+            >
+              <line x1={x} x2={x} y1={15} y2={c ? Math.max(15, yOf(c.high) - 2) : 22} stroke={isHot ? 'var(--accent)' : '#C9CACF'} />
+              <rect
+                x={x - 6}
+                y={2}
+                width={12}
+                height={13}
+                rx={3}
+                fill={isHot ? 'var(--accent)' : 'var(--ink)'}
+                style={{
+                  transformBox: 'fill-box',
+                  transformOrigin: '50% 100%',
+                  transform: isHot ? 'scale(1.2)' : 'none',
+                  transition: 'transform 150ms var(--ease-out), fill 150ms ease',
+                }}
+              />
               <text x={x} y={11.6} fontSize="9" fontWeight="600" fill="#fff" textAnchor="middle">
                 {ev.n}
               </text>
@@ -214,7 +260,7 @@ export function Candlestick({ block, rows }: { block: BlockOf<'candlestick'>; ro
           )
         })}
         {rangeBox && (
-          <g>
+          <g {...fx('rm-pop', SWEEP + 200)}>
             <rect
               x={(rangeBox.x0 + rangeBox.x1) / 2 - (rangeBox.label.length * 5.6 + 14) / 2}
               y={130}
@@ -228,18 +274,20 @@ export function Candlestick({ block, rows }: { block: BlockOf<'candlestick'>; ro
             </text>
           </g>
         )}
-        <line
-          x1={xOf(candles.length - 1) + bodyW / 2}
-          x2={PLOT_R + 1}
-          y1={tagY}
-          y2={tagY}
-          stroke={lastChange < 0 ? 'var(--down)' : 'var(--up)'}
-          opacity={0.5}
-        />
-        <rect x={PLOT_R + 2} y={tagY - 7} width={38} height={14} rx={3} fill={lastChange < 0 ? 'var(--down)' : 'var(--up)'} />
-        <text x={PLOT_R + 21} y={tagY + 3.5} fontFamily="var(--mono)" fontSize="10" fontWeight="500" fill="#fff" textAnchor="middle">
-          {price(last.close)}
-        </text>
+        <g {...fx('rm-slide-in-left', SWEEP + 120)}>
+          <line
+            x1={xOf(candles.length - 1) + bodyW / 2}
+            x2={PLOT_R + 1}
+            y1={tagY}
+            y2={tagY}
+            stroke={lastChange < 0 ? 'var(--down)' : 'var(--up)'}
+            opacity={0.5}
+          />
+          <rect x={PLOT_R + 2} y={tagY - 7} width={38} height={14} rx={3} fill={lastChange < 0 ? 'var(--down)' : 'var(--up)'} />
+          <text x={PLOT_R + 21} y={tagY + 3.5} fontFamily="var(--mono)" fontSize="10" fontWeight="500" fill="#fff" textAnchor="middle">
+            {price(last.close)}
+          </text>
+        </g>
         {h && hover !== null && (
           <g pointerEvents="none">
             <line x1={xOf(hover)} x2={xOf(hover)} y1={P_TOP} y2={V_BOT} stroke="var(--ink)" opacity={0.4} />

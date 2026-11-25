@@ -4,6 +4,7 @@ import type { DataRef } from '#/harness/data/refs'
 import type { Row } from '#/harness/data/sources'
 import { lot, num, price, rupiah, share, shortDate } from '#/lib/format'
 import { Candlestick } from './Candlestick'
+import { setHot, useFirstTime, useHot, waveDelay } from '../fx'
 
 export function useDataRef(boardId: string, refId: string | undefined) {
   return useQuery({
@@ -55,11 +56,19 @@ function BarList({ block, rows }: { block: BlockOf<'bar-list'>; rows: Row[] }) {
   )
 }
 
-function NewsList({ block, rows }: { block: BlockOf<'news-list'>; rows: Row[] }) {
+function NewsList({ block, rows, boardId }: { block: BlockOf<'news-list'>; rows: Row[]; boardId: string }) {
+  const hotN = useHot(boardId)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {rows.map((r, i) => (
-        <div key={`${String(r.date)}-${i}`} style={{ display: 'flex', gap: 10 }}>
+        <div
+          key={`${String(r.date)}-${i}`}
+          className="rm-news-item"
+          data-hot={block.numbered && hotN === i + 1}
+          onPointerEnter={() => block.numbered && setHot(boardId, i + 1)}
+          onPointerLeave={() => setHot(boardId, null)}
+          style={{ display: 'flex', gap: 10 }}
+        >
           {block.numbered && (
             <span
               style={{
@@ -181,7 +190,17 @@ function LineBlock({ block, rows }: { block: BlockOf<'line'>; rows: Row[] }) {
   )
 }
 
-export function BlockView({ boardId, block, resolved }: { boardId: string; block: Block; resolved: string[] }) {
+export function BlockView(props: { boardId: string; block: Block; resolved: string[]; motionKey: string }) {
+  // A block arriving in a frame that is already on screen gets its own small entrance, once.
+  const first = useFirstTime(`block:${props.motionKey}`)
+  return (
+    <div className={first ? 'rm-block-in' : undefined}>
+      <BlockBody {...props} animate={first} />
+    </div>
+  )
+}
+
+function BlockBody({ boardId, block, resolved, animate }: { boardId: string; block: Block; resolved: string[]; animate: boolean }) {
   const refId = 'ref' in block ? block.ref : undefined
   const q = useDataRef(boardId, refId)
   if (refId && q.isPending) return <div className="skel" style={{ height: 120 }} />
@@ -189,11 +208,11 @@ export function BlockView({ boardId, block, resolved }: { boardId: string; block
   const rows = q.data?.rows ?? []
   switch (block.type) {
     case 'candlestick':
-      return <Candlestick block={block} rows={rows} />
+      return <Candlestick block={block} rows={rows} boardId={boardId} />
     case 'bar-list':
       return <BarList block={block} rows={rows} />
     case 'news-list':
-      return <NewsList block={block} rows={rows} />
+      return <NewsList block={block} rows={rows} boardId={boardId} />
     case 'ownership':
       return <Ownership block={block} rows={rows} />
     case 'line':
@@ -237,7 +256,13 @@ export function BlockView({ boardId, block, resolved }: { boardId: string; block
             }}
           >
             {block.items.map((it, i) => (
-              <li key={it}>{resolved[i] ?? it}</li>
+              <li
+                key={it}
+                className={animate ? 'rm-line-in' : undefined}
+                style={animate ? ({ '--d': `${80 + waveDelay(i, block.items.length, 240)}ms` } as React.CSSProperties) : undefined}
+              >
+                {resolved[i] ?? it}
+              </li>
             ))}
           </ol>
           {block.interpretation && (
