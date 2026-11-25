@@ -259,7 +259,11 @@ export class Board {
       const timer = setTimeout(() => done(q.default ?? q.options[0]), timeoutMs)
       // Register before showing the question, so an instant answer is never lost.
       this.answers.set(question.id, done)
-      this.updateFrame(frameId, { question })
+      // make room for the question strip (text + buttons) under the frame's content
+      const f = this.frames.get(frameId)
+      const h = (f?.h ?? 120) + 104
+      const pos = f && !f.pinned ? this.findSpotExcluding(frameId, { w: f.w, h }, { x: f.x, y: f.y }) : undefined
+      this.updateFrame(frameId, { question, h, ...pos })
       this.patchAgent(q.agentId, { status: 'waiting', step: `Bertanya: ${q.text}` })
     })
   }

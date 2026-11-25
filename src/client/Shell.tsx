@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from 'tldraw'
 import type { BrainStatus } from '#/harness/orchestrator'
 import { price } from '#/lib/format'
@@ -73,8 +73,22 @@ export function Shell({ boardId }: { boardId: string }) {
   const [text, setText] = useState('')
   const [tool, setTool] = useState<'select' | 'hand' | 'note' | 'arrow'>('select')
   const [follow, setFollow] = useState(true)
+  const [activityOpen, setActivityOpen] = useState(false)
+  // keyboard toggles are instant (no animation for actions people repeat); clicks animate
+  const [instant, setInstant] = useState(false)
+  const toggleActivity = (open = !activityOpen, viaKeyboard = false) => {
+    setInstant(viaKeyboard)
+    setActivityOpen(open)
+  }
+  const focusFrame = (frameId: string) => {
+    setFollow(false)
+    if (editor.current) void import('./Canvas').then((m) => editor.current && m.focusFrame(editor.current, frameId))
+  }
   const editor = useRef<Editor | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const setEditor = useCallback((e: Editor) => {
+    editor.current = e
+  }, [])
   const status = useQuery({
     queryKey: ['status'],
     queryFn: async () => (await (await fetch('/api/status')).json()) as { brain: BrainStatus; sectors: 'mcp' | 'fixture' },
@@ -84,6 +98,7 @@ export function Shell({ boardId }: { boardId: string }) {
   const agents = useMemo(() => state.agents.toSorted((a, b) => a.startedAt - b.startedAt), [state.agents])
   const running = agents.filter((a) => a.status === 'running' || a.status === 'queued').length
   const waiting = agents.filter((a) => a.status === 'waiting').length
+  const waitingFrame = [...state.frames.values()].find((f) => f.question && !f.question.answer)
   const selectedTitles = selected.map((id) => state.frames.get(id)?.title).filter(Boolean) as string[]
   const empty = state.connected && state.frames.size === 0 && agents.length === 0
 
@@ -107,8 +122,12 @@ export function Shell({ boardId }: { boardId: string }) {
       if (e.key === '/' && !inField) {
         e.preventDefault()
         input.current?.focus()
+      } else if (e.key === 'Escape' && !inField && activityOpen) {
+        toggleActivity(false, true)
       } else if (e.key === 'Escape' && !inField && running > 0) {
         void store.stop()
+      } else if (!inField && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'i') {
+        toggleActivity(!activityOpen, true)
       } else if (!inField && e.shiftKey && e.key === '!') {
         setFollow(true)
         if (editor.current) void import('./Canvas').then((m) => editor.current && m.fitAll(editor.current))
@@ -234,25 +253,48 @@ export function Shell({ boardId }: { boardId: string }) {
           <h1 style={{ margin: 0, fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {state.title}
           </h1>
-          {(running > 0 || waiting > 0) && (
-            <span
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                height: 22,
-                padding: '0 8px',
-                borderRadius: 6,
-                background: 'rgba(0,0,0,0.045)',
-                fontSize: 12,
-                color: 'var(--ink-2)',
-              }}
+          {agents.length > 0 && (
+            <button
+              type="button"
+              className="ghost"
+              aria-expanded={activityOpen}
+              aria-controls="rumino-activity"
+              onClick={() => toggleActivity()}
+              title="Aktivitas (I)"
+              style={{ gap: 8, paddingLeft: 6 }}
             >
-              {running > 0 && <Spinner />}
-              <span className="num">
-                {running} berjalan{waiting ? ` · ${waiting} menunggu kamu` : ''}
+              <span style={{ display: 'flex' }}>
+                {agents.slice(-5).map((a, i) => (
+                  <span key={a.id} style={{ position: 'relative', marginLeft: i ? 3 : 0 }}>
+                    <AgentTag agent={a} />
+                    {(a.status === 'running' || a.status === 'waiting' || a.status === 'failed') && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          right: -2,
+                          bottom: -2,
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          boxShadow: '0 0 0 1.5px var(--bg)',
+                          background: a.status === 'waiting' ? 'var(--wait)' : a.status === 'failed' ? 'var(--down)' : 'var(--accent)',
+                        }}
+                      />
+                    )}
+                  </span>
+                ))}
               </span>
-            </span>
+              <span className="num" style={{ fontSize: 12 }}>
+                {running > 0 ? `${running} berjalan` : `${agents.length} agen`}
+              </span>
+              {running > 0 && <Spinner />}
+            </button>
+          )}
+          {waitingFrame && (
+            <button type="button" className="btn" style={{ color: '#A1490C' }} onClick={() => focusFrame(waitingFrame.id)}>
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--wait)' }} />
+              <span className="num">{waiting > 1 ? `${waiting} menunggu kamu` : 'Menunggu kamu'}</span>
+            </button>
           )}
           <span style={{ marginLeft: 'auto' }} />
           {!state.connected && (
@@ -278,7 +320,7 @@ export function Shell({ boardId }: { boardId: string }) {
               follow={follow}
               onUserCamera={() => setFollow(false)}
               onSelect={setSelected}
-              onEditor={(e) => (editor.current = e)}
+              onEditor={setEditor}
             />
           </Suspense>
 
@@ -403,93 +445,122 @@ export function Shell({ boardId }: { boardId: string }) {
               </button>
             </div>
           </form>
+
+          <aside
+            id="rumino-activity"
+            className="activity"
+            data-open={activityOpen}
+            data-instant={instant}
+            aria-label="Aktivitas"
+            aria-hidden={!activityOpen}
+            inert={!activityOpen}
+          >
+            <div
+              style={{
+                height: 44,
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '0 8px 0 16px',
+                borderBottom: '1px solid var(--hair)',
+              }}
+            >
+              <span style={{ fontWeight: 500 }}>Aktivitas</span>
+              <span className="kbd" style={{ marginLeft: 'auto' }}>
+                I
+              </span>
+              <button type="button" className="ghost icon-btn" aria-label="Tutup aktivitas" onClick={() => toggleActivity(false, false)}>
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 10 10"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 2 L8 8" />
+                  <path d="M8 2 L2 8" />
+                </svg>
+              </button>
+            </div>
+            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4, borderBottom: '1px solid var(--hair)' }}>
+              <span className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                Agen di papan ini
+              </span>
+              {agents.length === 0 && <span className="muted">Belum ada agen.</span>}
+              {agents.map((a) => (
+                <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
+                  <AgentTag agent={a} />
+                  <span style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+                    <span>
+                      {a.name}
+                      {a.via === 'mcp' && (
+                        <span className="muted" style={{ fontSize: 11.5 }}>
+                          {' '}
+                          · via MCP
+                        </span>
+                      )}
+                    </span>
+                    {(a.status === 'running' || a.status === 'failed') && (
+                      <span
+                        className="muted"
+                        style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {a.step}
+                      </span>
+                    )}
+                  </span>
+                  <StatusText agent={a} />
+                </div>
+              ))}
+            </div>
+            <div style={{ padding: '14px 16px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
+              <span className="muted" style={{ fontSize: 12, display: 'block', marginBottom: 10 }}>
+                Linimasa
+              </span>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '40px 18px 1fr',
+                  columnGap: 8,
+                  rowGap: 12,
+                  alignItems: 'start',
+                  fontSize: 12.5,
+                  lineHeight: '17px',
+                }}
+              >
+                {state.timeline.slice(-60).map((t) => {
+                  const a = state.agents.find((x) => x.id === t.agentId)
+                  return (
+                    <div key={t.id} style={{ display: 'contents' }}>
+                      <span className="mono muted" style={{ fontSize: 11, paddingTop: 1 }}>
+                        {time(t.at)}
+                      </span>
+                      {a ? <AgentTag agent={a} /> : <span />}
+                      <span style={{ textWrap: 'pretty' }}>{t.text}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+            {state.memory.length > 0 && (
+              <div style={{ padding: '12px 16px', borderTop: '1px solid var(--hair)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  Memori papan
+                </span>
+                {state.memory.map((m) => (
+                  <span key={m} style={{ fontSize: 12 }}>
+                    {m}
+                  </span>
+                ))}
+              </div>
+            )}
+          </aside>
         </div>
       </div>
-
-      <aside className="inspector" aria-label="Aktivitas">
-        <div
-          style={{
-            height: 48,
-            flexShrink: 0,
-            display: 'flex',
-            alignItems: 'center',
-            padding: '0 16px',
-            borderBottom: '1px solid var(--hair)',
-            fontWeight: 500,
-          }}
-        >
-          Aktivitas
-        </div>
-        <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4, borderBottom: '1px solid var(--hair)' }}>
-          <span className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-            Agen di papan ini
-          </span>
-          {agents.length === 0 && <span className="muted">Belum ada agen.</span>}
-          {agents.map((a) => (
-            <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
-              <AgentTag agent={a} />
-              <span style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-                <span>
-                  {a.name}
-                  {a.via === 'mcp' && (
-                    <span className="muted" style={{ fontSize: 11.5 }}>
-                      {' '}
-                      · via MCP
-                    </span>
-                  )}
-                </span>
-                {(a.status === 'running' || a.status === 'failed') && (
-                  <span className="muted" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {a.step}
-                  </span>
-                )}
-              </span>
-              <StatusText agent={a} />
-            </div>
-          ))}
-        </div>
-        <div style={{ padding: '14px 16px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
-          <span className="muted" style={{ fontSize: 12, display: 'block', marginBottom: 10 }}>
-            Linimasa
-          </span>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '40px 18px 1fr',
-              columnGap: 8,
-              rowGap: 12,
-              alignItems: 'start',
-              fontSize: 12.5,
-              lineHeight: '17px',
-            }}
-          >
-            {state.timeline.slice(-60).map((t) => {
-              const a = state.agents.find((x) => x.id === t.agentId)
-              return (
-                <div key={t.id} style={{ display: 'contents' }}>
-                  <span className="mono muted" style={{ fontSize: 11, paddingTop: 1 }}>
-                    {time(t.at)}
-                  </span>
-                  {a ? <AgentTag agent={a} /> : <span />}
-                  <span style={{ textWrap: 'pretty' }}>{t.text}</span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-        {state.memory.length > 0 && (
-          <div style={{ padding: '12px 16px', borderTop: '1px solid var(--hair)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="muted" style={{ fontSize: 12 }}>
-              Memori papan
-            </span>
-            {state.memory.map((m) => (
-              <span key={m} style={{ fontSize: 12 }}>
-                {m}
-              </span>
-            ))}
-          </div>
-        )}
-      </aside>
     </div>
   )
 }

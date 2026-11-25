@@ -238,6 +238,15 @@ function sync(editor: Editor, boardId: string, frames: Map<string, Frame>) {
   )
 }
 
+/** Bring one frame into view at a readable zoom and select it. */
+export function focusFrame(editor: Editor, frameId: string) {
+  const id = shapeIdFor(frameId)
+  const bounds = editor.getShapePageBounds(id)
+  if (!bounds) return
+  editor.select(id)
+  editor.zoomToBounds(bounds, { inset: 120, targetZoom: 1, animation: { duration: 280, easing: (t) => 1 - (1 - t) ** 3 } })
+}
+
 /** Fit every frame in view, never zooming in past 100%. */
 export function fitAll(editor: Editor, animate = true) {
   const bounds = editor.getCurrentPageBounds()
