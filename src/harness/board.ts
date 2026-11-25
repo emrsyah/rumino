@@ -34,6 +34,8 @@ export interface Frame {
   blocks: Block[]
   /** Template strings of each block, resolved against data refs (same order as in the block). */
   resolved?: string[][]
+  /** For each template: the source data refs its numbers come from (derived refs traced to their roots). */
+  evidence?: string[][][]
   sources: string[] // tool names that fed this frame
   credits: number
   pinned: boolean // the user moved it, layout must not touch it

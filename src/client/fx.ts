@@ -59,3 +59,18 @@ export function waveDelay(i: number, n: number, total: number): number {
   const t = i / (n - 1)
   return Math.round(total * (1 - (1 - t) ** 2))
 }
+
+// ---- evidence spotlight: hovering a finding lights the frames its numbers come from
+export interface Spotlight {
+  board: string
+  from: string // the findings frame
+  refs: string[] // source data refs behind the hovered line
+}
+const spotlight = store<Spotlight | null>(null)
+export function setSpotlight(s: Spotlight | null) {
+  spotlight.set(s)
+}
+export function useSpotlight(board: string): Spotlight | null {
+  const v = useSyncExternalStore(spotlight.subscribe, spotlight.get, () => null)
+  return v && v.board === board ? v : null
+}

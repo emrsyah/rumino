@@ -14,7 +14,7 @@ import {
 } from 'tldraw'
 import type { Agent, Arrow, Frame } from '#/harness/board'
 import { BlockView, useDataRef } from './blocks'
-import { useCelebrating, useFirstTime } from './fx'
+import { useCelebrating, useFirstTime, useSpotlight } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
 import { AgentTag, Check, StatusText, agentLook } from './ui'
 import { Progress, Skeleton } from './Working'
@@ -160,13 +160,20 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
   const first = useFirstTime(`frame:${frameId}`)
   const celebrating = useCelebrating()
   const [showSource, setShowSource] = useState(false)
+  const spot = useSpotlight(boardId)
   if (!frame) return null
-  const enter = first ? ' rm-enter' : ''
+  // evidence spotlight: the hovered finding's frame and every frame holding its source data step forward
+  const isSpot = Boolean(spot && (spot.from === frame.id || frame.blocks.some((b) => 'ref' in b && spot.refs.includes(b.ref))))
+  const dim = Boolean(spot && !isSpot)
+  // summoned: a frame created by a live agent unfolds from where its cursor lands; anything else fades in
+  const summoned = first && agent && (agent.status === 'running' || agent.status === 'queued') && !frame.kind
+  const enter = first ? (summoned ? ' rm-unfold' : ' rm-enter') : ''
   if (frame.ghost) {
     return (
       <button
         type="button"
         className={`ghost-frame${enter}`}
+        data-dim={dim}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={() => store.ask(frame.ghost?.prompt ?? frame.title, [], frame.id)}
       >
@@ -192,6 +199,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
       <div
         className={`frame${enter}${selected ? ' is-selected' : ''}`}
         data-lifting={lifting}
+        data-dim={dim}
         style={{ justifyContent: 'center', padding: '0 14px', gap: 3 }}
       >
         <span className="num muted" style={{ fontSize: 11.5 }}>
@@ -221,9 +229,12 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
       data-lifting={lifting}
       data-celebrate={celebrating}
       data-working={working}
+      data-dim={dim}
+      data-spot={isSpot && spot?.from !== frame.id}
       style={
         {
-          '--d': `${Math.min(520, Math.max(0, frame.x) / 3 + Math.max(0, frame.y) / 8)}ms`,
+          '--sweep-d': `${Math.min(520, Math.max(0, frame.x) / 3 + Math.max(0, frame.y) / 8)}ms`,
+          '--oy': `${Math.min(frame.h * 0.5, 160)}px`,
           '--agent': agent ? agentLook(agent).ring : 'transparent',
         } as CSSProperties
       }
@@ -248,6 +259,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
             boardId={boardId}
             block={b}
             resolved={frame.resolved?.[i] ?? []}
+            frame={{ id: frame.id, title: frame.title, evidence: frame.evidence?.[i] ?? [] }}
           />
         ))}
       </div>
@@ -377,7 +389,54 @@ function useFrameBoxes(): Record<string, Box> {
 function OnCanvas() {
   const { state } = useBoard(useContext(BoardIdContext))
   const boxes = useFrameBoxes()
-  return <Links arrows={state.arrows} boxes={boxes} />
+  const spot = useSpotlight(state.id)
+  const targets = spot
+    ? [...state.frames.values()]
+        .filter((f) => f.id !== spot.from && f.blocks.some((b) => 'ref' in b && spot.refs.includes(b.ref)))
+        .map((f) => f.id)
+    : []
+  return (
+    <>
+      <Links arrows={state.arrows} boxes={boxes} />
+      {spot && <Beams from={spot.from} to={targets} boxes={boxes} />}
+    </>
+  )
+}
+
+/** Light running from a finding to every frame that holds its evidence. */
+function Beams({ from, to, boxes }: { from: string; to: string[]; boxes: Record<string, Box> }) {
+  const A = boxes[from]
+  if (!A) return null
+  return (
+    <svg style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
+      {to.map((id) => {
+        const B = boxes[id]
+        if (!B) return null
+        const d = curve(A, B)
+        return (
+          <g key={id}>
+            <path d={d} pathLength={1} className="rm-beam-base rm-draw" style={{ animationDuration: '360ms' }} />
+            <path d={d} pathLength={1} className="rm-beam" />
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
+/** A smooth connector between the facing edges of two boxes. */
+function curve(A: Box, B: Box): string {
+  const ac = { x: A.x + A.w / 2, y: A.y + A.h / 2 }
+  const bc = { x: B.x + B.w / 2, y: B.y + B.h / 2 }
+  const dx = bc.x - ac.x
+  const dy = bc.y - ac.y
+  const horiz = Math.abs(dx) / (A.w + B.w) > Math.abs(dy) / (A.h + B.h)
+  const p1 = horiz ? { x: dx > 0 ? A.x + A.w : A.x, y: ac.y } : { x: ac.x, y: dy > 0 ? A.y + A.h : A.y }
+  const p2 = horiz ? { x: dx > 0 ? B.x - 3 : B.x + B.w + 3, y: bc.y } : { x: bc.x, y: dy > 0 ? B.y - 3 : B.y + B.h + 3 }
+  const mid = horiz
+    ? `C ${(p1.x + p2.x) / 2} ${p1.y}, ${(p1.x + p2.x) / 2} ${p2.y},`
+    : `C ${p1.x} ${(p1.y + p2.y) / 2}, ${p2.x} ${(p1.y + p2.y) / 2},`
+  return `M ${p1.x} ${p1.y} ${mid} ${p2.x} ${p2.y}`
 }
 
 /** In front of the frames: agent cursors. The wrapper follows the camera instantly (panning is
@@ -498,41 +557,94 @@ function Links({ arrows, boxes }: { arrows: Arrow[]; boxes: Record<string, Box> 
 function Cursors({ agents, frames, boxes }: { agents: Agent[]; frames: Map<string, Frame>; boxes: Record<string, Box> }) {
   const all = [...frames.values()]
   const prompt = all.filter((f) => f.kind === 'prompt').at(-1)
+  const promptBox = prompt ? boxes[prompt.id] : undefined
   // only agents that are actually doing something get a cursor; queued ones wait off-stage
   const active = agents.filter((a) => a.status === 'running' || a.status === 'waiting')
   return (
     <>
       {active.map((a, i) => {
         const own = all.filter((f) => f.agentId === a.id && !f.ghost).at(-1)
-        const box = (own && boxes[own.id]) || (prompt && boxes[prompt.id])
+        const box = (own && boxes[own.id]) || promptBox
         if (!box) return null
-        // a small per-agent offset so cursors never stack exactly
-        const jitter = ((a.id.charCodeAt(a.id.length - 1) % 7) - 3) * 6
-        const x = own ? box.x + box.w * 0.62 + jitter : box.x + 40 + i * 26
-        const y = own ? (a.status === 'waiting' ? box.y + box.h - 52 : box.y + Math.min(box.h * 0.5, 160) + jitter) : box.y + box.h + 14
-        const look = agentLook(a)
-        const at = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
-        return (
-          // outer element moves (transition), inner element pops in once (animation): kept apart so
-          // the entrance animation never holds `transform` and blocks the glide
-          <div key={a.id} className="rm-cursor" style={{ transform: at }} aria-hidden="true">
-            <span className="rm-cursor-in">
-              <svg width="14" height="16" viewBox="0 0 14 16">
-                <path
-                  d="M1 1 L1 13 L4.5 9.8 L7 15 L9 14.2 L6.6 9 L11.5 9 Z"
-                  fill={look.color}
-                  stroke="#fff"
-                  strokeWidth="1.2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              <span className="rm-cursor-label" style={{ background: look.color, color: look.onColor }}>
-                {a.name}
-              </span>
-            </span>
-          </div>
-        )
+        const jitter = ((a.id.charCodeAt(a.id.length - 1) % 5) - 2) * 6
+        let x: number
+        let y: number
+        if (!own) {
+          // no frame yet: hover just under the question card, fanned out
+          x = box.x + 40 + i * 26
+          y = box.y + box.h + 14
+        } else if (own.blocks.length === 0 && !own.question) {
+          // building: over the skeleton, at the exact point its frame unfolded from (see --ox/--oy)
+          x = box.x + box.w * 0.62
+          y = box.y + Math.min(box.h * 0.5, 160)
+        } else {
+          // done drawing or waiting for you: park just outside the frame's right edge, off the content
+          x = box.x + box.w + 8
+          y = a.status === 'waiting' ? box.y + box.h - 70 : box.y + 14 + jitter
+        }
+        // summon: every cursor first appears at the centre of the question card and flies out
+        const origin = promptBox ? { x: promptBox.x + promptBox.w / 2, y: promptBox.y + promptBox.h / 2 } : { x, y }
+        return <AgentCursor key={a.id} agent={a} to={{ x, y }} from={origin} />
       })}
+    </>
+  )
+}
+
+function AgentCursor({ agent, to, from }: { agent: Agent; to: { x: number; y: number }; from: { x: number; y: number } }) {
+  // render once at the origin, then on the next frames move to the target so the transition runs
+  const [launched, setLaunched] = useState(false)
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    let raf2 = 0
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setLaunched(true))
+    })
+    const t = window.setTimeout(() => setSettled(true), 1200)
+    return () => {
+      cancelAnimationFrame(raf1)
+      cancelAnimationFrame(raf2)
+      window.clearTimeout(t)
+    }
+  }, [])
+  const look = agentLook(agent)
+  const p = launched ? to : from
+  const at = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`
+  return (
+    <>
+      {/* comet trail: three dots on the same path, each a little later and fainter, gone once it lands */}
+      {[0, 1, 2].map((k) => (
+        <span
+          key={k}
+          className="rm-trail"
+          aria-hidden="true"
+          style={
+            {
+              transform: at,
+              '--t': `${780 + k * 90}ms`,
+              background: look.color,
+              opacity: settled || !launched ? 0 : 0.5 - k * 0.15,
+            } as CSSProperties
+          }
+        />
+      ))}
+      {/* outer element moves (transition), inner element pops in once (animation): kept apart so
+          the entrance animation never holds `transform` and blocks the glide */}
+      <div className="rm-cursor" style={{ transform: at }} aria-hidden="true">
+        <span className="rm-cursor-in">
+          <svg width="14" height="16" viewBox="0 0 14 16">
+            <path
+              d="M1 1 L1 13 L4.5 9.8 L7 15 L9 14.2 L6.6 9 L11.5 9 Z"
+              fill={look.color}
+              stroke="#fff"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span className="rm-cursor-label" style={{ background: look.color, color: look.onColor }}>
+            {agent.name}
+          </span>
+        </span>
+      </div>
     </>
   )
 }

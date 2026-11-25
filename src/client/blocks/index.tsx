@@ -4,7 +4,7 @@ import type { DataRef } from '#/harness/data/refs'
 import type { Row } from '#/harness/data/sources'
 import { lot, num, price, rupiah, share, shortDate } from '#/lib/format'
 import { Candlestick } from './Candlestick'
-import { setHot, useFirstTime, useHot, waveDelay } from '../fx'
+import { setHot, setSpotlight, useFirstTime, useHot, waveDelay } from '../fx'
 
 export function useDataRef(boardId: string, refId: string | undefined) {
   return useQuery({
@@ -190,7 +190,14 @@ function LineBlock({ block, rows }: { block: BlockOf<'line'>; rows: Row[] }) {
   )
 }
 
-export function BlockView(props: { boardId: string; block: Block; resolved: string[]; motionKey: string }) {
+export interface FrameRef {
+  id: string
+  title: string
+  /** per template of this block: the source refs its numbers come from */
+  evidence: string[][]
+}
+
+export function BlockView(props: { boardId: string; block: Block; resolved: string[]; motionKey: string; frame?: FrameRef }) {
   // A block arriving in a frame that is already on screen gets its own small entrance, once.
   const first = useFirstTime(`block:${props.motionKey}`)
   return (
@@ -200,7 +207,19 @@ export function BlockView(props: { boardId: string; block: Block; resolved: stri
   )
 }
 
-function BlockBody({ boardId, block, resolved, animate }: { boardId: string; block: Block; resolved: string[]; animate: boolean }) {
+function BlockBody({
+  boardId,
+  block,
+  resolved,
+  animate,
+  frame,
+}: {
+  boardId: string
+  block: Block
+  resolved: string[]
+  animate: boolean
+  frame?: FrameRef
+}) {
   const refId = 'ref' in block ? block.ref : undefined
   const q = useDataRef(boardId, refId)
   if (refId && q.isPending) return <div className="skel" style={{ height: 120 }} />
@@ -208,7 +227,7 @@ function BlockBody({ boardId, block, resolved, animate }: { boardId: string; blo
   const rows = q.data?.rows ?? []
   switch (block.type) {
     case 'candlestick':
-      return <Candlestick block={block} rows={rows} boardId={boardId} />
+      return <Candlestick block={block} rows={rows} boardId={boardId} frame={frame} />
     case 'bar-list':
       return <BarList block={block} rows={rows} />
     case 'news-list':
@@ -246,24 +265,42 @@ function BlockBody({ boardId, block, resolved, animate }: { boardId: string; blo
           <ol
             style={{
               margin: 0,
-              paddingLeft: 18,
               display: 'flex',
               flexDirection: 'column',
               gap: 6,
               fontSize: 12.5,
               lineHeight: '17px',
               textWrap: 'pretty',
+              listStyle: 'none',
+              padding: 0,
             }}
           >
-            {block.items.map((it, i) => (
-              <li
-                key={it}
-                className={animate ? 'rm-line-in' : undefined}
-                style={animate ? ({ '--d': `${80 + waveDelay(i, block.items.length, 240)}ms` } as React.CSSProperties) : undefined}
-              >
-                {resolved[i] ?? it}
-              </li>
-            ))}
+            {block.items.map((it, i) => {
+              const text = resolved[i] ?? it
+              const pin = /pin\s*(\d)/i.exec(text)
+              return (
+                <li
+                  key={it}
+                  className={`rm-finding${animate ? ' rm-line-in' : ''}`}
+                  style={animate ? ({ '--d': `${80 + waveDelay(i, block.items.length, 240)}ms` } as React.CSSProperties) : undefined}
+                  // hover a finding: its evidence lights up across the board (mouse only; touch has no hover)
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'mouse' || !frame) return
+                    setSpotlight({ board: boardId, from: frame.id, refs: frame.evidence[i] ?? [] })
+                    if (pin) setHot(boardId, Number(pin[1]))
+                  }}
+                  onPointerLeave={() => {
+                    setSpotlight(null)
+                    setHot(boardId, null)
+                  }}
+                >
+                  <span className="num" style={{ color: 'var(--ink-3)', width: 14, flexShrink: 0 }}>
+                    {i + 1}
+                  </span>
+                  <span>{text}</span>
+                </li>
+              )
+            })}
           </ol>
           {block.interpretation && (
             <span className="muted" style={{ fontSize: 11.5 }}>

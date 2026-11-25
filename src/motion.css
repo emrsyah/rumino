@@ -244,7 +244,7 @@
   background-size: 300% 100%;
   background-position: 100% 0;
   animation: rm-sweep 900ms var(--ease-in-out) both;
-  animation-delay: var(--d, 0ms);
+  animation-delay: var(--sweep-d, 0ms);
 }
 @keyframes rm-sweep {
   from {
@@ -392,5 +392,133 @@
     animation: none;
     width: 100% !important;
     opacity: 0.4;
+  }
+}
+
+/* ==== magic ==================================================================== */
+
+/* 1. Summon: a new agent's frame unfolds from the point where its cursor lands (rare: once per frame) */
+.rm-unfold {
+  animation: rm-unfold 560ms var(--ease-out) both;
+}
+@keyframes rm-unfold {
+  from {
+    clip-path: circle(0% at var(--ox, 62%) var(--oy, 50%));
+    opacity: 0.5;
+  }
+  to {
+    clip-path: circle(150% at var(--ox, 62%) var(--oy, 50%));
+    opacity: 1;
+  }
+}
+/* the cursor's comet trail while it flies out of the question card */
+.rm-trail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 6px;
+  height: 6px;
+  margin: 1px 0 0 1px;
+  border-radius: 50%;
+  pointer-events: none;
+  transition:
+    transform var(--t, 800ms) var(--ease-in-out),
+    opacity 400ms ease;
+}
+
+/* 2. Evidence spotlight: everything else steps back, the evidence steps forward */
+.frame,
+.ghost-frame {
+  transition-property: transform, box-shadow, opacity;
+}
+.frame[data-dim='true'],
+.ghost-frame[data-dim='true'] {
+  opacity: 0.28;
+  transition: opacity 220ms ease;
+}
+.frame[data-spot='true'] {
+  box-shadow:
+    0 0 0 1.5px var(--accent),
+    0 12px 32px -12px rgba(0, 107, 205, 0.35);
+}
+.rm-beam-base {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  opacity: 0.35;
+}
+/* a packet of light travelling from the finding to its evidence (constant motion → linear) */
+.rm-beam {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 0.06 0.94;
+  stroke-dashoffset: 1;
+  animation: rm-beam 900ms linear infinite;
+  filter: drop-shadow(0 0 4px rgba(0, 107, 205, 0.6));
+}
+@keyframes rm-beam {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.rm-finding {
+  display: flex;
+  gap: 8px;
+  border-radius: 6px;
+  margin: -2px -6px;
+  padding: 2px 6px;
+  transition: background-color 150ms ease;
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rm-finding:hover {
+    background: var(--accent-tint);
+  }
+}
+
+/* 3. Brush to ask: the ask chip lands above the brushed range */
+.rm-brush-chip {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+  white-space: nowrap;
+  transform-origin: 50% 100%;
+  animation: rm-chip-in 260ms var(--ease-out-back) both;
+}
+@keyframes rm-chip-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.92);
+  }
+  to {
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rm-unfold {
+    animation: rm-fade 200ms ease both;
+  }
+  .rm-trail {
+    display: none;
+  }
+  .rm-beam {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-width: 1.5;
+    filter: none;
+  }
+  .rm-brush-chip {
+    animation: rm-fade 160ms ease both;
+    transform: translateX(-50%);
   }
 }

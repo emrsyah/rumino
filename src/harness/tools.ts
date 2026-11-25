@@ -3,7 +3,7 @@ import { type Block, type BlockType, blockSchema, blockSchemas, catalogue, check
 import { Board, type Frame, uid } from './board'
 import { inferFields, preview } from './data/refs'
 import type { SectorsSource } from './data/sources'
-import { DERIVE_OPS, type DeriveOp, derive, findLiteralNumbers, resolveTemplate } from './values'
+import { DERIVE_OPS, type DeriveOp, derive, findLiteralNumbers, refsBehind, resolveTemplate } from './values'
 
 // Every tool returns a plain JSON result. Validation problems come back as
 // `{ ok: false, errors }` so the brain can fix and retry instead of crashing.
@@ -199,7 +199,8 @@ export const toolImpls: { [N in ToolName]: (ctx: ToolCtx, input: Input<N>) => Pr
     const size = Board.sizeFor(blocks)
     const pos = frame.pinned ? { x: frame.x, y: frame.y } : ctx.board.findSpotExcluding(frame.id, size, { x: frame.x, y: frame.y })
     const resolved = blocks.map((b) => templatesIn(b).map((t) => resolveTemplate(t, ctx.board.refs).text))
-    ctx.board.updateFrame(frameId, { blocks, resolved, ...size, ...pos, sources: [...sources].filter(Boolean) })
+    const evidence = blocks.map((b) => templatesIn(b).map((t) => refsBehind(t, ctx.board.refs)))
+    ctx.board.updateFrame(frameId, { blocks, resolved, evidence, ...size, ...pos, sources: [...sources].filter(Boolean) })
     ctx.board.log(ctx.agentId, `Menaruh ${blocks.map((b) => b.type).join(', ')} di "${frame.title}"`)
     return { ok: true, frameId }
   },

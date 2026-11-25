@@ -51,6 +51,18 @@ function fmt(v: Row[keyof Row], name?: string): string {
   return fn ? fn(v) : formatters.num(v)
 }
 
+/** Source refs behind a template: refs it names, with derived refs traced back through their lineage. */
+export function refsBehind(text: string, refs: RefMap): string[] {
+  const out = new Set<string>()
+  const visit = (id: string) => {
+    if (out.has(id)) return
+    out.add(id)
+    for (const parent of refs.get(id)?.lineage?.from ?? []) visit(parent)
+  }
+  for (const m of text.matchAll(TEMPLATE_RE)) visit(m[1])
+  return [...out]
+}
+
 export function resolveTemplate(text: string, refs: RefMap): { text: string; errors: TemplateError[] } {
   const errors: TemplateError[] = []
   const out = text.replace(TEMPLATE_RE, (whole, refId: string, field: string, sel?: string, f?: string) => {

@@ -1,8 +1,10 @@
-import { type CSSProperties, useId, useMemo, useState } from 'react'
+import { type CSSProperties, useEffect, useId, useMemo, useState } from 'react'
 import type { BlockOf } from '#/harness/blocks'
 import type { Row } from '#/harness/data/sources'
 import { dayDate, lot, pct, price, shortDate, signedInt } from '#/lib/format'
 import { setHot, useFirstTime, useHot, waveDelay } from '../fx'
+import { boardStore } from '../store'
+import type { FrameRef } from './index'
 
 // IDX price chart. Everything here is computed from the data ref: the agent only
 // says which dates are ARA/ARB/events/suspended and which range to highlight.
@@ -31,9 +33,31 @@ function niceStep(span: number, target = 3) {
   return (n >= 5 ? 5 : n >= 2.5 ? 2.5 : n >= 2 ? 2 : 1) * pow
 }
 
-export function Candlestick({ block, rows, boardId }: { block: BlockOf<'candlestick'>; rows: Row[]; boardId: string }) {
+export function Candlestick({
+  block,
+  rows,
+  boardId,
+  frame,
+}: {
+  block: BlockOf<'candlestick'>
+  rows: Row[]
+  boardId: string
+  frame?: FrameRef
+}) {
   const hatchId = useId().replace(/:/g, '')
   const [hover, setHover] = useState<number | null>(null)
+  // Brush to ask: drag across candles, see a live band with the computed move, release, ask agents about it.
+  const [brush, setBrush] = useState<{ a: number; b: number; dragging: boolean } | null>(null)
+  useEffect(() => {
+    if (!brush || brush.dragging) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopImmediatePropagation() // Esc clears the brush, not "stop all agents"
+      setBrush(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [brush])
   // First draw is an explanation (once per data ref): candles sweep in left→right with
   // shrinking gaps, then flags drop, the range fades in and its label lands.
   const intro = useFirstTime(`chart:${boardId}:${block.ref}`)
@@ -103,11 +127,47 @@ export function Candlestick({ block, rows, boardId }: { block: BlockOf<'candlest
   const tagY = yOf(last.close)
   const hiddenTicks = new Set(ticks.filter((t) => Math.abs(yOf(t) - tagY) < 14 || (h && Math.abs(yOf(t) - yOf(h.close)) < 14)))
 
-  const onMove = (ev: React.PointerEvent<SVGSVGElement>) => {
+  const indexAt = (ev: React.PointerEvent<SVGSVGElement>) => {
     const rect = ev.currentTarget.getBoundingClientRect()
     const x = ((ev.clientX - rect.left) / rect.width) * W
-    const i = Math.floor((x - 8) / slot)
+    return Math.floor((x - 8) / slot)
+  }
+  const onMove = (ev: React.PointerEvent<SVGSVGElement>) => {
+    const i = indexAt(ev)
+    if (brush?.dragging) {
+      setBrush({ ...brush, b: Math.max(0, Math.min(candles.length - 1, i)) })
+      return
+    }
     setHover(i >= 0 && i < candles.length ? i : null)
+  }
+  const onDown = (ev: React.PointerEvent<SVGSVGElement>) => {
+    if (ev.button !== 0) return
+    const i = indexAt(ev)
+    if (i < 0 || i >= candles.length) return
+    ev.stopPropagation() // the chart is a surface you brush, not a handle to drag the frame
+    ev.currentTarget.setPointerCapture(ev.pointerId)
+    setHover(null)
+    setBrush({ a: i, b: i, dragging: true })
+  }
+  const onUp = () => {
+    if (!brush?.dragging) return
+    setBrush(brush.a === brush.b ? null : { ...brush, dragging: false })
+  }
+  // live numbers for the brushed range, from the data: close before the range to the last close in it
+  const sel = brush ? { lo: Math.min(brush.a, brush.b), hi: Math.max(brush.a, brush.b) } : null
+  const selMove = sel ? candles[sel.hi].close / candles[Math.max(0, sel.lo - 1)].close - 1 : 0
+  const selLabel = sel ? `${shortDate(candles[sel.lo].date)}–${shortDate(candles[sel.hi].date)} · ${pct(selMove)}` : ''
+  const askRange = () => {
+    if (!sel) return
+    const sym = String(rows[0]?.symbol ?? '').toUpperCase()
+    const from = candles[sel.lo].date
+    const to = candles[sel.hi].date
+    void boardStore(boardId).ask(
+      `Kenapa ${sym ? `$${sym} ` : ''}bergerak ${pct(selMove)} pada ${shortDate(from)}–${shortDate(to)}?`,
+      [`${frame?.title ?? 'Grafik'}: rentang ${from} sampai ${to}`],
+      frame?.id,
+    )
+    setBrush(null)
   }
 
   return (
@@ -129,9 +189,19 @@ export function Candlestick({ block, rows, boardId }: { block: BlockOf<'candlest
         role="img"
         aria-label={`Harga ${shortDate(candles[0].date)} sampai ${shortDate(last.date)}: dari ${price(candles[0].close)} ke ${price(last.close)}, tertinggi ${price(Math.max(...candles.map((c) => c.high)))}`}
         viewBox={`0 0 ${W} 248`}
-        style={{ width: '100%', height: 'auto', display: 'block', overflow: 'visible', touchAction: 'none' }}
+        style={{
+          width: '100%',
+          height: 'auto',
+          display: 'block',
+          overflow: 'visible',
+          touchAction: 'none',
+          cursor: brush?.dragging ? 'ew-resize' : 'crosshair',
+        }}
         onPointerMove={onMove}
         onPointerLeave={() => setHover(null)}
+        onPointerDown={onDown}
+        onPointerUp={onUp}
+        onPointerCancel={() => setBrush(null)}
       >
         <defs>
           <pattern id={hatchId} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -288,6 +358,42 @@ export function Candlestick({ block, rows, boardId }: { block: BlockOf<'candlest
             {price(last.close)}
           </text>
         </g>
+        {sel && (
+          <g pointerEvents="none">
+            <rect x={8 + slot * sel.lo} y={P_TOP} width={slot * (sel.hi - sel.lo + 1)} height={V_BOT - P_TOP} fill="rgba(0,107,205,0.12)" />
+            <line x1={8 + slot * sel.lo} x2={8 + slot * sel.lo} y1={P_TOP} y2={V_BOT} stroke="var(--accent)" strokeWidth={1.5} />
+            <line
+              x1={8 + slot * (sel.hi + 1)}
+              x2={8 + slot * (sel.hi + 1)}
+              y1={P_TOP}
+              y2={V_BOT}
+              stroke="var(--accent)"
+              strokeWidth={1.5}
+            />
+            {brush?.dragging && (
+              <g>
+                <rect
+                  x={8 + slot * ((sel.lo + sel.hi + 1) / 2) - (selLabel.length * 5.6 + 14) / 2}
+                  y={P_TOP + 4}
+                  width={selLabel.length * 5.6 + 14}
+                  height={17}
+                  rx={4}
+                  fill="var(--ink)"
+                />
+                <text
+                  x={8 + slot * ((sel.lo + sel.hi + 1) / 2)}
+                  y={P_TOP + 16}
+                  fontSize="10"
+                  fontWeight="600"
+                  fill="#fff"
+                  textAnchor="middle"
+                >
+                  {selLabel}
+                </text>
+              </g>
+            )}
+          </g>
+        )}
         {h && hover !== null && (
           <g pointerEvents="none">
             <line x1={xOf(hover)} x2={xOf(hover)} y1={P_TOP} y2={V_BOT} stroke="var(--ink)" opacity={0.4} />
@@ -311,6 +417,41 @@ export function Candlestick({ block, rows, boardId }: { block: BlockOf<'candlest
           </g>
         )}
       </svg>
+      {sel && !brush?.dragging && (
+        <div
+          className="rm-brush-chip"
+          style={{ left: `${((8 + slot * ((sel.lo + sel.hi + 1) / 2)) / W) * 100}%`, top: 34 }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span className="num" style={{ color: selMove < 0 ? 'var(--down)' : 'var(--up)', fontWeight: 500 }}>
+            {selLabel}
+          </span>
+          <button type="button" className="btn-primary" style={{ height: 26 }} onClick={askRange}>
+            Tanya agen
+          </button>
+          <button
+            type="button"
+            className="ghost icon-btn"
+            aria-label="Batal"
+            style={{ height: 26, width: 26 }}
+            onClick={() => setBrush(null)}
+          >
+            <svg
+              width="9"
+              height="9"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M2 2 L8 8" />
+              <path d="M8 2 L2 8" />
+            </svg>
+          </button>
+        </div>
+      )}
       {h && (
         <div
           className="num"
