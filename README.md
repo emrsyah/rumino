@@ -2,7 +2,7 @@
 
 An infinite-canvas research board for the Indonesian stock market (IDX). You ask a question; several AI agents work in parallel and draw the answer on the board (charts, news, ownership, findings), with every number traceable to the data it came from.
 
-**The AI is the brain, Rumino is the harness.** Agents only act through Rumino's tools: fetch data (Sectors), derive numbers, create frames, place validated blocks, connect frames, ask you questions, suggest next steps. See `../explore/` for the product, interaction catalogue, stack and harness design.
+**The AI is the brain, Rumino is the harness.** Agents only act through Rumino's tools: fetch data (Sectors), derive numbers, create frames, place validated blocks, connect frames, ask you questions, suggest next steps. See `docs/` for the product, interaction catalogue, stack and harness design.
 
 ## Run it
 
