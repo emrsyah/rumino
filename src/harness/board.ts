@@ -12,6 +12,8 @@ export interface Agent {
   status: AgentStatus
   step: string
   parentId?: string
+  /** 'mcp' when an external coding agent drives this agent through Rumino's MCP server. */
+  via?: 'rumino' | 'mcp'
   startedAt: number
   endedAt?: number
 }

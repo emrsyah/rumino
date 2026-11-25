@@ -86,13 +86,14 @@ export class Orchestrator {
     return id
   }
 
-  addAgent(i: { code: string; name: string; task: string; parentId?: string }): string {
+  addAgent(i: { code: string; name: string; task: string; parentId?: string; via?: Agent['via'] }): string {
     const agent: Agent = {
       id: uid('ag'),
       code: i.code,
       name: i.name,
       task: i.task,
       parentId: i.parentId,
+      via: i.via ?? 'rumino',
       status: 'queued',
       step: 'Menunggu giliran',
       startedAt: Date.now(),

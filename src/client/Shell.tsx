@@ -15,6 +15,56 @@ const SUGGESTIONS = [
   'Saham dividen rutin 5 tahun dengan yield di atas 6%',
 ]
 
+function McpCard({ boardId }: { boardId: string }) {
+  const [copied, setCopied] = useState(false)
+  const cmd = `claude mcp add -t http rumino ${typeof window === 'undefined' ? '' : window.location.origin}/mcp`
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        padding: 10,
+        borderRadius: 10,
+        background: '#fff',
+        boxShadow: 'var(--shadow-surface)',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontWeight: 500 }}>Sambungkan agen</span>
+        <span className="muted" style={{ marginLeft: 'auto', fontSize: 12 }}>
+          MCP
+        </span>
+      </div>
+      <span className="muted" style={{ fontSize: 12, textWrap: 'pretty' }}>
+        Claude Code, Codex atau Cursor bisa bekerja di papan <span className="mono">{boardId}</span>.
+      </span>
+      <button
+        type="button"
+        className="btn mono"
+        style={{
+          justifyContent: 'flex-start',
+          fontSize: 11,
+          height: 'auto',
+          minHeight: 28,
+          padding: '6px 8px',
+          textAlign: 'left',
+          whiteSpace: 'normal',
+          wordBreak: 'break-all',
+        }}
+        onClick={() => {
+          void navigator.clipboard?.writeText(cmd)
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1500)
+        }}
+        aria-label="Salin perintah untuk menyambungkan Claude Code"
+      >
+        {copied ? 'Disalin' : cmd}
+      </button>
+    </div>
+  )
+}
+
 const time = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })
 
 export function Shell({ boardId }: { boardId: string }) {
@@ -121,6 +171,7 @@ export function Shell({ boardId }: { boardId: string }) {
           </a>
         </nav>
         <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <McpCard boardId={boardId} />
           <div
             style={{
               display: 'flex',
@@ -378,7 +429,15 @@ export function Shell({ boardId }: { boardId: string }) {
             <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 28 }}>
               <AgentTag agent={a} />
               <span style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
-                <span>{a.name}</span>
+                <span>
+                  {a.name}
+                  {a.via === 'mcp' && (
+                    <span className="muted" style={{ fontSize: 11.5 }}>
+                      {' '}
+                      · via MCP
+                    </span>
+                  )}
+                </span>
                 {(a.status === 'running' || a.status === 'failed') && (
                   <span className="muted" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {a.step}

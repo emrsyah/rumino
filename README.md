@@ -26,6 +26,37 @@ Market data: set `SECTORS_API_KEY` (Insider plan) to use the live Sectors MCP se
 
 `VITE_TLDRAW_LICENSE_KEY` removes tldraw's development notice in production.
 
+## Use it from any coding agent (MCP)
+
+Rumino is also an MCP server at `http://localhost:3000/mcp` (Streamable HTTP). An agent can open a board, join it as an agent and work through the same validated tools Rumino's own agents use; anyone with the board open watches it happen.
+
+```bash
+# Claude Code
+claude mcp add -t http rumino http://localhost:3000/mcp
+
+# Codex (~/.codex/config.toml)
+[mcp_servers.rumino]
+url = "http://localhost:3000/mcp"
+
+# Cursor / VS Code: .mcp.json in this folder is ready to use
+```
+
+Clients that only launch stdio servers can use the bridge: `node bin/rumino-mcp.mjs` (env `RUMINO_URL`, `RUMINO_MCP_TOKEN`).
+
+Tools:
+
+| Tool | What it does |
+|---|---|
+| `rumino_open_board`, `rumino_boards`, `rumino_read_board` | Open/create a board, list boards, read frames (with resolved text), arrows, agents, data refs, memory |
+| `rumino_join` | Register as an agent (name + two-letter tag) → `agentId` |
+| `rumino_ask` | Let Rumino's own agents answer a question on the board |
+| `rumino_sectors_call`, `rumino_derive` | Fetch data / derive numbers → data refs (`dr_N`) |
+| `rumino_list_blocks`, `rumino_create_frame`, `rumino_place`, `rumino_connect`, `rumino_suggest_next` | Draw on the board (validated: schemas, data slots, no hand-typed numbers, no advice) |
+| `rumino_ask_user`, `rumino_set_step`, `rumino_remember`, `rumino_finish`, `rumino_spawn_agent` | Talk to the user, show progress, save memory, finish, start a Rumino agent |
+| `rumino_render_text` | Preview a template before placing it |
+
+Set `RUMINO_MCP_TOKEN` to require `Authorization: Bearer <token>` whenever Rumino is reachable beyond localhost. `RUMINO_PUBLIC_URL` sets the board URLs returned to agents.
+
 ## Checks
 
 ```bash
@@ -33,7 +64,7 @@ pnpm check   # oxlint + tsc + vitest
 pnpm fmt     # oxfmt
 ```
 
-Tests cover what matters: IDX number formatting, the "no hand-typed numbers" rule and template resolution, derive maths, block validation, agent frame ownership, layout, and a full demo run through the harness.
+Tests cover what matters: IDX number formatting, the "no hand-typed numbers" rule and template resolution, derive maths, block validation, agent frame ownership, layout, and a full demo run through the harness, and the MCP surface (join, validation, read-back).
 
 ## Layout
 
