@@ -221,7 +221,7 @@ export const toolImpls: { [N in ToolName]: (ctx: ToolCtx, input: Input<N>) => Pr
     const anchor = ctx.board.frames.get(near)
     if (!anchor) return { ok: false, errors: ['frame tidak ada'] }
     for (const prompt of prompts) {
-      const pos = ctx.board.findSpot({ w: Math.min(anchor.w, 272), h: 40 }, near, 'below')
+      const pos = ctx.board.findSpot({ w: Math.min(anchor.w, 272), h: 40 }, near, 'below', anchor.y)
       const f: Frame = {
         id: uid('g'),
         agentId: ctx.agentId,
@@ -234,6 +234,7 @@ export const toolImpls: { [N in ToolName]: (ctx: ToolCtx, input: Input<N>) => Pr
         credits: 0,
         pinned: false,
         ghost: { prompt },
+        runId: anchor.runId,
       }
       ctx.board.addFrame(f)
     }

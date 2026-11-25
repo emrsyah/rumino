@@ -152,7 +152,11 @@ describe('evidence lineage', () => {
   it('traces a derived number back to the data it came from', async () => {
     const { board, ctx } = setup()
     const ref = await daily(ctx)
-    const move = (await runTool(ctx, 'derive', { op: 'period_change', ref, args: { field: 'close', start: '2026-11-18', end: '2026-11-24' } })) as {
+    const move = (await runTool(ctx, 'derive', {
+      op: 'period_change',
+      ref,
+      args: { field: 'close', start: '2026-11-18', end: '2026-11-24' },
+    })) as {
       ref: string
     }
     const { frameId } = (await runTool(ctx, 'create_frame', { title: 'Temuan' })) as { frameId: string }

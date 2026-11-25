@@ -18,6 +18,8 @@ export interface Agent {
   color: number
   /** Optional step counter for the progress line on the agent's frame. */
   progress?: { done: number; total: number }
+  /** The question (run) this agent works for: its planner's id. Groups frames into a region. */
+  runId?: string
   startedAt: number
   endedAt?: number
 }
@@ -46,6 +48,10 @@ export interface Frame {
   kind?: 'prompt'
   askedAt?: number
   question?: Question
+  /** The run (question) this frame belongs to. */
+  runId?: string
+  /** Set when the user forked this frame from another. */
+  forkOf?: string
 }
 
 export interface Question {
@@ -96,6 +102,26 @@ export type BoardEvent =
   | { type: 'timeline'; item: TimelineItem }
   | { type: 'meta'; title: string; prompt?: string; credits: BoardSnapshot['credits']; parallel?: number }
 
+/** Every change, timestamped: the source for replay. */
+export interface HistoryItem {
+  at: number
+  e: BoardEvent
+}
+
+/** What gets written to disk for one board. */
+export interface SavedBoard {
+  version: 1
+  updatedAt: number
+  snapshot: BoardSnapshot
+  refs: DataRef[]
+  history: HistoryItem[]
+  refSeq: number
+  colorSeq: number
+  runOrigins: Array<[string, number]>
+}
+
+const HISTORY_CAP = 20_000
+
 let seq = 0
 export const uid = (p: string) => `${p}_${(++seq).toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
@@ -123,6 +149,11 @@ export class Board {
   }
   private answers = new Map<string, (answer: string) => void>()
   private refSeq = 0
+  /** Timestamped event log (replay). */
+  history: HistoryItem[] = []
+  updatedAt = Date.now()
+  /** Top edge of each run's region, so a new question starts below what is already there. */
+  private runOrigins = new Map<string, number>()
 
   constructor(
     readonly id: string,
@@ -148,7 +179,87 @@ export class Board {
   }
 
   private emit(e: BoardEvent) {
+    this.updatedAt = Date.now()
+    if (e.type !== 'snapshot') {
+      this.history.push({ at: this.updatedAt, e })
+      if (this.history.length > HISTORY_CAP) this.history.splice(0, this.history.length - HISTORY_CAP)
+    }
     this.events.emit('event', e)
+  }
+
+  // ---- runs ------------------------------------------------------------------
+
+  /** Start a new question's region: below everything already on the board. */
+  startRun(runId: string) {
+    const bottom = Math.max(0, ...[...this.frames.values()].map((f) => f.y + f.h))
+    this.runOrigins.set(runId, this.frames.size ? bottom + 96 : ORIGIN.y)
+  }
+
+  private runOf(agentId: string): string | undefined {
+    return this.agents.get(agentId)?.runId
+  }
+
+  // ---- fork --------------------------------------------------------------------
+
+  /** Copy a frame (same blocks and data refs) beside the original, linked by a "cabang" arrow. */
+  fork(frameId: string): Frame | undefined {
+    const src = this.frames.get(frameId)
+    if (!src || src.ghost || src.kind) return undefined
+    const pos = this.findSpot({ w: src.w, h: src.h }, src.id)
+    const copy: Frame = {
+      ...src,
+      id: uid('f'),
+      agentId: 'user',
+      title: `${src.title} · cabang`,
+      ...pos,
+      pinned: false,
+      question: undefined,
+      forkOf: src.id,
+    }
+    this.addFrame(copy)
+    this.connect(src.id, copy.id, 'cabang')
+    return copy
+  }
+
+  // ---- persistence -------------------------------------------------------------
+
+  toSaved(): SavedBoard {
+    return {
+      version: 1,
+      updatedAt: this.updatedAt,
+      snapshot: this.snapshot(),
+      refs: [...this.refs.values()],
+      history: this.history,
+      refSeq: this.refSeq,
+      colorSeq: this.colorSeq,
+      runOrigins: [...this.runOrigins],
+    }
+  }
+
+  /** Restore a saved board. Work that was in flight when the server stopped cannot resume, so it is marked stopped. */
+  static fromSaved(data: SavedBoard, brain: string): Board {
+    const b = new Board(data.snapshot.id, brain)
+    const s = data.snapshot
+    b.title = s.title
+    b.prompt = s.prompt
+    b.memory = s.memory
+    b.credits = s.credits
+    b.parallel = s.parallel ?? 4
+    b.timeline = s.timeline
+    b.history = data.history ?? []
+    b.refSeq = data.refSeq
+    b.colorSeq = data.colorSeq
+    b.updatedAt = data.updatedAt
+    b.runOrigins = new Map(data.runOrigins ?? [])
+    for (const r of data.refs) b.refs.set(r.id, r)
+    for (const a of s.agents) {
+      const live = a.status === 'running' || a.status === 'queued' || a.status === 'waiting'
+      b.agents.set(a.id, live ? { ...a, status: 'stopped', step: 'Terhenti: server dimulai ulang', endedAt: data.updatedAt } : a)
+    }
+    // an unanswered question has nobody waiting for it any more
+    for (const f of s.frames) b.frames.set(f.id, f.question && !f.question.answer ? { ...f, question: undefined } : f)
+    for (const a of s.arrows) b.arrows.set(a.id, a)
+    return b
   }
 
   setMeta(title: string, prompt?: string) {
@@ -182,10 +293,11 @@ export class Board {
     this.emit({ type: 'timeline', item })
   }
 
-  /** Place a new frame in the next free slot, never over a pinned or existing frame. */
-  createFrame(agentId: string, title: string, size: { w: number; h: number }, near?: string): Frame {
-    const pos = this.findSpot(size, near)
-    const frame: Frame = { id: uid('f'), agentId, title, ...pos, ...size, blocks: [], sources: [], credits: 0, pinned: false }
+  /** Place a new frame in the next free slot of its run's region, never over another frame. */
+  createFrame(agentId: string, title: string, size: { w: number; h: number }, near?: string, runId = this.runOf(agentId)): Frame {
+    const minY = (runId ? this.runOrigins.get(runId) : undefined) ?? ORIGIN.y
+    const pos = this.findSpot(size, near, 'right', minY)
+    const frame: Frame = { id: uid('f'), agentId, title, ...pos, ...size, blocks: [], sources: [], credits: 0, pinned: false, runId }
     this.frames.set(frame.id, frame)
     this.emit({ type: 'frame', frame })
     return frame
@@ -207,10 +319,14 @@ export class Board {
 
   removeFrame(id: string) {
     this.frames.delete(id)
+    // arrows to or from a removed frame go with it
+    for (const [aid, a] of this.arrows) if (a.from === id || a.to === id) this.arrows.delete(aid)
     this.emit({ type: 'frame.remove', id })
   }
 
   connect(from: string, to: string, label?: string, kind: Arrow['kind'] = 'flow') {
+    const existing = [...this.arrows.values()].find((a) => a.from === from && a.to === to)
+    if (existing || from === to) return existing ?? { id: '', from, to, label, kind }
     const arrow = { id: uid('a'), from, to, label, kind }
     this.arrows.set(arrow.id, arrow)
     this.emit({ type: 'arrow', arrow })
@@ -238,12 +354,13 @@ export class Board {
     if (!this.overlaps(current.x, current.y, size.w, size.h, id)) return current
     const self = this.frames.get(id)
     if (self) this.frames.delete(id)
-    const spot = this.findSpot(size)
+    const minY = (self?.runId ? this.runOrigins.get(self.runId) : undefined) ?? ORIGIN.y
+    const spot = this.findSpot(size, undefined, 'right', minY)
     if (self) this.frames.set(id, self)
     return spot
   }
 
-  findSpot(size: { w: number; h: number }, near?: string, prefer: 'right' | 'below' = 'right'): { x: number; y: number } {
+  findSpot(size: { w: number; h: number }, near?: string, prefer: 'right' | 'below' = 'right', minY = ORIGIN.y): { x: number; y: number } {
     const anchor = near ? this.frames.get(near) : undefined
     const candidates: Array<{ x: number; y: number }> = []
     if (anchor) {
@@ -255,11 +372,11 @@ export class Board {
     for (let row = 0; row < 120; row++) {
       for (let col = 0; col < COLS; col++) {
         if (ORIGIN.x + col * COL + size.w > ORIGIN.x + COLS * COL) continue
-        candidates.push({ x: ORIGIN.x + col * COL, y: ORIGIN.y + row * 24 })
+        candidates.push({ x: ORIGIN.x + col * COL, y: minY + row * 24 })
       }
     }
     for (const c of candidates) if (!this.overlaps(c.x, c.y, size.w, size.h)) return c
-    return { x: ORIGIN.x, y: ORIGIN.y + 2000 }
+    return { x: ORIGIN.x, y: minY + 2900 }
   }
 
   // ---- questions ---------------------------------------------------------
@@ -295,14 +412,23 @@ export class Board {
   }
 }
 
-// One process-wide registry. Boards live in memory for v0.
-const g = globalThis as unknown as { ruminoBoards?: Map<string, Board> }
+/** Board ids double as file names: letters, digits, '-' and '_' only. */
+export const BOARD_ID = /^[\w-]{1,64}$/
+
+// One process-wide registry, backed by the store in persist.ts when it is installed.
+const g = globalThis as unknown as { ruminoBoards?: Map<string, Board>; ruminoLoader?: (id: string) => Board | undefined }
 export const boards = (g.ruminoBoards ??= new Map<string, Board>())
 
+/** persist.ts installs a loader (read from disk) and saves on every change. */
+export function setBoardLoader(fn: (id: string) => Board | undefined) {
+  g.ruminoLoader = fn
+}
+
 export function getBoard(id: string, brain = 'replay'): Board {
+  if (!BOARD_ID.test(id)) throw new Error(`Id papan tidak valid: ${id}`)
   let b = boards.get(id)
   if (!b) {
-    b = new Board(id, brain)
+    b = g.ruminoLoader?.(id) ?? new Board(id, brain)
     boards.set(id, b)
   }
   return b

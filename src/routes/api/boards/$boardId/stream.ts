@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import '#/server/boot'
 import { type BoardEvent, getBoard } from '#/harness/board'
 import { orchestratorFor } from '#/harness/orchestrator'
 

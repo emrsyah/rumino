@@ -69,24 +69,29 @@ export class Orchestrator {
     this.board.parallel = p.n
     if (!this.board.prompt) this.board.setMeta(question.slice(0, 60), question)
     else this.board.setMeta(this.board.title, this.board.prompt)
-    // The question becomes a card on the board. A clicked ghost suggestion turns into it in place.
-    const ghost = near ? this.board.frames.get(near) : undefined
-    const size = { w: 360, h: 64 }
-    let pos: { x: number; y: number } | undefined
-    if (ghost?.ghost) {
-      pos = { x: ghost.x, y: ghost.y }
-      this.board.removeFrame(ghost.id)
-    }
-    const card = this.board.createFrame('user', question, size, ghost ? undefined : near)
-    this.board.updateFrame(card.id, {
-      kind: 'prompt',
-      askedAt: Date.now(),
-      ...(pos ? this.board.findSpotExcluding(card.id, size, pos) : {}),
-    })
+    // Each question is a run with its own region on the board. A follow-up asked from a frame or a
+    // ghost suggestion stays in that frame's region; a fresh question starts a region below the rest.
+    const anchor = near ? this.board.frames.get(near) : undefined
     const id = this.addAgent({
       code: 'PR',
       name: 'Perencana',
       task: question + (context.length ? `\nKonteks dari papan: ${context.join('; ')}` : ''),
+    })
+    const runId = anchor?.runId ?? id
+    this.board.patchAgent(id, { runId })
+    if (!anchor?.runId) this.board.startRun(runId)
+    // The question becomes a card on the board. A clicked ghost suggestion turns into it in place.
+    const size = { w: 360, h: 64 }
+    let pos: { x: number; y: number } | undefined
+    if (anchor?.ghost) {
+      pos = { x: anchor.x, y: anchor.y }
+      this.board.removeFrame(anchor.id)
+    }
+    const card = this.board.createFrame('user', question, size, anchor?.ghost ? undefined : near, runId)
+    this.board.updateFrame(card.id, {
+      kind: 'prompt',
+      askedAt: Date.now(),
+      ...(pos ? this.board.findSpotExcluding(card.id, size, pos) : {}),
     })
     this.board.log(id, `Pertanyaan: ${question}`)
     this.board.log(
@@ -108,7 +113,7 @@ export class Orchestrator {
     return id
   }
 
-  addAgent(i: { code: string; name: string; task: string; parentId?: string; via?: Agent['via'] }): string {
+  addAgent(i: { code: string; name: string; task: string; parentId?: string; via?: Agent['via']; runId?: string }): string {
     const agent: Agent = {
       id: uid('ag'),
       code: i.code,
@@ -116,6 +121,7 @@ export class Orchestrator {
       task: i.task,
       parentId: i.parentId,
       via: i.via ?? 'rumino',
+      runId: i.runId ?? (i.parentId ? this.board.agents.get(i.parentId)?.runId : undefined),
       color: this.board.nextColor(),
       status: 'queued',
       step: 'Menunggu giliran',

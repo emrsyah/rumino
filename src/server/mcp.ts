@@ -131,6 +131,9 @@ export function buildMcpServer(baseUrl: string): McpServer {
       const b = getBoard(id)
       const orch = orchestratorFor(b)
       const agent = orch.addAgent({ code, name, task: task ?? 'Agen eksternal via MCP', via: 'mcp' })
+      // an external agent gets its own region on the board
+      b.patchAgent(agent, { runId: agent })
+      b.startRun(agent)
       b.patchAgent(agent, { status: 'running', step: 'Tersambung via MCP' })
       b.log(agent, `${name} bergabung via MCP`)
       return text({ agentId: agent, url: `${baseUrl}/papan/${b.id}`, blocks: await runTool(orch.ctx(agent), 'list_blocks', {}) })

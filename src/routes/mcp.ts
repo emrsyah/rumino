@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { createFileRoute } from '@tanstack/react-router'
+import '#/server/boot'
 import { buildMcpServer } from '#/server/mcp'
 
 // Streamable HTTP MCP endpoint, stateless: each request gets a fresh server bound to the

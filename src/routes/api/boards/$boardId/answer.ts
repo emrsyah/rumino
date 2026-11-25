@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import '#/server/boot'
 import { getBoard } from '#/harness/board'
 import { body, json } from '#/server/json'
 

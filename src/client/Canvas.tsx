@@ -13,6 +13,7 @@ import {
   useValue,
 } from 'tldraw'
 import type { Agent, Arrow, Frame } from '#/harness/board'
+import { toast } from 'sonner'
 import { BlockView, useDataRef } from './blocks'
 import { useCelebrating, useFirstTime, useSpotlight } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
@@ -299,6 +300,42 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
               {frame.sources.join(' · ')}
             </button>
           )}
+          {frame.blocks.length > 0 && (
+            <button
+              type="button"
+              className="ghost"
+              title="Cabangkan: salin frame ini di sebelahnya untuk mencoba variasi"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() =>
+                void store
+                  .fork(frame.id)
+                  .then((r) =>
+                    r.ok
+                      ? toast('Cabang dibuat', { description: 'Pilih cabangnya lalu tanya, mis. “ganti periode ke 3 bulan”.' })
+                      : toast('Tidak bisa dicabangkan', { description: r.error }),
+                  )
+              }
+              style={{ height: 24, padding: '0 6px', marginLeft: 'auto', fontSize: 11.5, flexShrink: 0 }}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 14 14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <circle cx="3.5" cy="3" r="1.5" />
+                <circle cx="3.5" cy="11" r="1.5" />
+                <circle cx="10.5" cy="5" r="1.5" />
+                <path d="M3.5 4.5 V9.5" />
+                <path d="M10.5 6.5 C10.5 9 3.5 8 3.5 9.5" />
+              </svg>
+              Cabangkan
+            </button>
+          )}
           {q?.answer && (
             <span
               className="rm-pop"
@@ -397,9 +434,53 @@ function OnCanvas() {
     : []
   return (
     <>
+      <Regions frames={state.frames} boxes={boxes} />
       <Links arrows={state.arrows} boxes={boxes} />
       {spot && <Beams from={spot.from} to={targets} boxes={boxes} />}
     </>
+  )
+}
+
+/** Each question (run) gets a soft region behind its frames, once a board holds more than one. */
+function Regions({ frames, boxes }: { frames: Map<string, Frame>; boxes: Record<string, Box> }) {
+  const runs = new Map<string, { box: Box; asked?: number }>()
+  for (const f of frames.values()) {
+    const b = boxes[f.id]
+    if (!f.runId || !b) continue
+    const r = runs.get(f.runId)
+    if (!r) runs.set(f.runId, { box: { ...b }, asked: f.askedAt })
+    else {
+      const x2 = Math.max(r.box.x + r.box.w, b.x + b.w)
+      const y2 = Math.max(r.box.y + r.box.h, b.y + b.h)
+      r.box.x = Math.min(r.box.x, b.x)
+      r.box.y = Math.min(r.box.y, b.y)
+      r.box.w = x2 - r.box.x
+      r.box.h = y2 - r.box.y
+      r.asked ??= f.askedAt
+    }
+  }
+  if (runs.size < 2) return null
+  const PAD = 20
+  const ordered = [...runs.values()].toSorted((a, b) => (a.asked ?? 0) - (b.asked ?? 0))
+  return (
+    <svg style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
+      {ordered.map(({ box }, i) => (
+        <g key={`${box.x}-${box.y}`}>
+          <rect
+            x={box.x - PAD}
+            y={box.y - PAD}
+            width={box.w + PAD * 2}
+            height={box.h + PAD * 2}
+            rx={22}
+            fill="rgba(0,0,0,0.022)"
+            stroke="rgba(0,0,0,0.05)"
+          />
+          <text x={box.x - PAD + 4} y={box.y - PAD - 8} fontSize="11.5" fontWeight="500" fill="#6E6F78" fontFamily="var(--font)">
+            Pertanyaan {i + 1}
+          </text>
+        </g>
+      ))}
+    </svg>
   )
 }
 

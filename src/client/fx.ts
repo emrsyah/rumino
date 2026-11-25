@@ -4,6 +4,10 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 // ---- first time: animate an entrance once, never again when tldraw remounts an off-screen shape
 const seen = new Set<string>()
+/** Replay: let every entrance play again as the board rebuilds. */
+export function resetFirstTimes() {
+  seen.clear()
+}
 export function useFirstTime(key: string): boolean {
   // decided at mount, recorded after commit (safe under StrictMode double render)
   const [first] = useState(() => !seen.has(key))

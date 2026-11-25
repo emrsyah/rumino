@@ -5,6 +5,7 @@ import type { BrainStatus } from '#/harness/orchestrator'
 import { price } from '#/lib/format'
 import { Toaster, toast } from 'sonner'
 import { celebrate, waveDelay } from './fx'
+import { PLAYBOOKS, type Playbook, fill, useWatchlist, watchlist } from './playbooks'
 import { useBoard } from './store'
 import { AgentTag, Check, Icon, Spinner, StatusText } from './ui'
 
@@ -69,6 +70,15 @@ function McpCard({ boardId }: { boardId: string }) {
   )
 }
 
+/** "baru", "5m", "2j", "3h": short relative time for the board list. */
+function ago(t: number): string {
+  const m = Math.round((Date.now() - t) / 60000)
+  if (m < 1) return 'baru'
+  if (m < 60) return `${m}m`
+  const h = Math.round(m / 60)
+  return h < 24 ? `${h}j` : `${Math.round(h / 24)}h`
+}
+
 const time = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })
 
 export function Shell({ boardId }: { boardId: string }) {
@@ -77,6 +87,23 @@ export function Shell({ boardId }: { boardId: string }) {
   const [text, setText] = useState('')
   const [tool, setTool] = useState<'select' | 'hand' | 'note' | 'arrow'>('select')
   const [follow, setFollow] = useState(true)
+  const tickers = useWatchlist()
+  const [addTicker, setAddTicker] = useState('')
+  const [pbIndex, setPbIndex] = useState(0)
+  const boardsQ = useQuery({
+    queryKey: ['boards'],
+    queryFn: async () =>
+      (await (await fetch('/api/boards')).json()) as Array<{ id: string; title: string; updatedAt: number; running: boolean }>,
+    refetchInterval: 5000,
+  })
+  // "/" at the start of the prompt opens the playbook menu, filtered by what follows
+  const pbQuery = text.startsWith('/') ? text.slice(1).trim().toLowerCase() : null
+  const pbMatches = pbQuery === null ? [] : PLAYBOOKS.filter((p) => `${p.name} ${p.hint}`.toLowerCase().includes(pbQuery))
+  const usePlaybook = (p: Playbook, ticker = tickers[0] ?? 'KRYA') => {
+    setText(fill(p, ticker))
+    setPbIndex(0)
+    requestAnimationFrame(() => input.current?.focus())
+  }
   // how many agents may run at once; remembered per browser (a convenience, not shared state)
   const [parallel, setParallel] = useState<'auto' | number>(() => {
     try {
@@ -172,6 +199,8 @@ export function Shell({ boardId }: { boardId: string }) {
         input.current?.focus()
       } else if (e.key === 'Escape' && !inField && activityOpen) {
         toggleActivity(false, true)
+      } else if (e.key === 'Escape' && !inField && state.replay) {
+        store.stopReplay()
       } else if (e.key === 'Escape' && !inField && live) {
         void store.stop()
       } else if (!inField && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'i') {
@@ -225,25 +254,102 @@ export function Shell({ boardId }: { boardId: string }) {
             </svg>
           </button>
         </div>
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <nav
+          aria-label="Papan"
+          style={{ display: 'flex', flexDirection: 'column', gap: 1, minHeight: 0, overflowY: 'auto', maxHeight: '38vh' }}
+        >
           <span style={{ padding: '0 8px', height: 26, display: 'flex', alignItems: 'center', fontSize: 12 }} className="muted">
-            Papan ini
+            Papan
           </span>
-          <a
-            className="row"
-            href={`/papan/${boardId}`}
-            style={{ background: '#fff', color: 'var(--ink)', boxShadow: 'var(--shadow-surface)' }}
-          >
-            {live ? (
-              <Spinner size={12} />
-            ) : (
-              <span style={{ width: 12, display: 'flex', justifyContent: 'center' }}>
-                <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--ink-4)' }} />
-              </span>
-            )}
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{state.title}</span>
-          </a>
+          {[{ id: boardId, title: state.title, running: live, updatedAt: 0 }, ...(boardsQ.data ?? []).filter((b) => b.id !== boardId)].map(
+            (b) => {
+              const current = b.id === boardId
+              return (
+                <a
+                  key={b.id}
+                  className="row"
+                  href={`/papan/${b.id}`}
+                  aria-current={current ? 'page' : undefined}
+                  style={current ? { background: '#fff', color: 'var(--ink)', boxShadow: 'var(--shadow-surface)' } : undefined}
+                >
+                  {b.running ? (
+                    <Spinner size={12} />
+                  ) : (
+                    <span style={{ width: 12, display: 'flex', justifyContent: 'center' }}>
+                      <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--ink-4)' }} />
+                    </span>
+                  )}
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {b.title}
+                  </span>
+                  {b.updatedAt > 0 && (
+                    <span className="num muted" style={{ fontSize: 11.5, flexShrink: 0 }}>
+                      {ago(b.updatedAt)}
+                    </span>
+                  )}
+                </a>
+              )
+            },
+          )}
         </nav>
+
+        <section aria-label="Watchlist" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <span style={{ padding: '0 8px', height: 26, display: 'flex', alignItems: 'center', fontSize: 12 }} className="muted">
+            Watchlist
+          </span>
+          {tickers.map((t) => (
+            <div key={t} className="row watch-row">
+              <button type="button" className="watch-main" title={`Due diligence $${t}`} onClick={() => usePlaybook(PLAYBOOKS[1], t)}>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--ink)' }}>
+                  ${t}
+                </span>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  Tanya
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ghost icon-btn watch-x"
+                aria-label={`Hapus $${t} dari watchlist`}
+                onClick={() => watchlist.remove(t)}
+              >
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 10 10"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 2 L8 8" />
+                  <path d="M8 2 L2 8" />
+                </svg>
+              </button>
+            </div>
+          ))}
+          <form
+            style={{ padding: '2px 4px' }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (watchlist.add(addTicker)) setAddTicker('')
+              else toast('Kode emiten tidak valid atau sudah ada', { description: 'Pakai 4 huruf, mis. BBCA.' })
+            }}
+          >
+            <label htmlFor="rumino-watch" className="sr-only">
+              Tambah emiten ke watchlist
+            </label>
+            <input
+              id="rumino-watch"
+              className="watch-input mono"
+              value={addTicker}
+              maxLength={5}
+              placeholder="+ Tambah emiten"
+              onChange={(e) => setAddTicker(e.target.value.toUpperCase())}
+            />
+          </form>
+        </section>
         <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <McpCard boardId={boardId} />
           <div
@@ -386,7 +492,56 @@ export function Shell({ boardId }: { boardId: string }) {
               Menyambung…
             </span>
           )}
-          {live && (
+          {state.replay ? (
+            <span className="num" style={{ fontSize: 12, color: 'var(--accent-ink)', fontWeight: 500 }}>
+              Memutar ulang
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => void store.startReplay()}
+                disabled={live || state.frames.size === 0}
+                title="Putar ulang cara papan ini dibangun"
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2.5 7 A4.5 4.5 0 1 0 4 3.6" />
+                  <path d="M2.5 1.8 V4.3 H5" />
+                </svg>
+                Putar ulang
+              </button>
+              <a className="ghost" href={`/laporan/${boardId}`} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M7 2 V9" />
+                  <path d="M4 6 L7 9 L10 6" />
+                  <path d="M2.5 11.5 H11.5" />
+                </svg>
+                Ekspor
+              </a>
+            </>
+          )}
+          {live && !state.replay && (
             <button type="button" className="ghost" onClick={() => store.stop()}>
               {Icon.stop}Hentikan <span className="kbd">Esc</span>
             </button>
@@ -481,13 +636,91 @@ export function Shell({ boardId }: { boardId: string }) {
             </button>
           </div>
 
+          {state.replay && (
+            <fieldset className="prompt replay-bar" aria-label="Putar ulang">
+              <button
+                type="button"
+                className="btn-primary icon-btn"
+                style={{ width: 30 }}
+                onClick={store.togglePlay}
+                aria-label={state.replay.playing ? 'Jeda' : 'Putar'}
+              >
+                {state.replay.playing ? (
+                  <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                    <rect x="2" y="1.5" width="3" height="9" rx="1" fill="currentColor" />
+                    <rect x="7" y="1.5" width="3" height="9" rx="1" fill="currentColor" />
+                  </svg>
+                ) : (
+                  <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                    <path d="M3 1.8 L10 6 L3 10.2 Z" fill="currentColor" />
+                  </svg>
+                )}
+              </button>
+              <label htmlFor="rumino-scrub" className="sr-only">
+                Posisi putar ulang
+              </label>
+              <input
+                id="rumino-scrub"
+                type="range"
+                min={0}
+                max={state.replay.total}
+                value={state.replay.index}
+                onChange={(e) => store.seek(Number(e.target.value))}
+                style={{ flex: 1, accentColor: 'var(--accent)' }}
+              />
+              <span className="num muted" style={{ fontSize: 12, minWidth: 64, textAlign: 'right' }}>
+                {state.replay.index}/{state.replay.total}
+              </span>
+              <label className="parallel" title="Kecepatan">
+                <span className="sr-only">Kecepatan</span>
+                <select value={state.replay.speed} onChange={(e) => store.setSpeed(Number(e.target.value))}>
+                  {[1, 2, 4].map((n) => (
+                    <option key={n} value={n}>
+                      {n}×
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="btn" onClick={store.stopReplay}>
+                Kembali ke langsung
+              </button>
+            </fieldset>
+          )}
           <form
             className="prompt"
+            hidden={Boolean(state.replay)}
             onSubmit={(e) => {
               e.preventDefault()
               send()
             }}
           >
+            {pbQuery !== null && (
+              <div className="pb-menu" aria-label="Playbook">
+                <span className="muted" style={{ fontSize: 11.5, padding: '4px 10px 6px' }}>
+                  Playbook · untuk ${tickers[0] ?? 'KRYA'}
+                </span>
+                {pbMatches.length === 0 && (
+                  <span className="muted" style={{ padding: '6px 10px', fontSize: 12.5 }}>
+                    Tidak ada playbook yang cocok
+                  </span>
+                )}
+                {pbMatches.map((p, i) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-current={i === pbIndex ? 'true' : undefined}
+                    className="pb-item"
+                    onMouseEnter={() => setPbIndex(i)}
+                    onClick={() => usePlaybook(p)}
+                  >
+                    <span style={{ fontWeight: 500 }}>{p.name}</span>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {p.hint}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
             {launches.map((l) => (
               <span key={l.id} className="rm-launch" aria-hidden="true">
                 {l.text}
@@ -523,8 +756,28 @@ export function Shell({ boardId }: { boardId: string }) {
               rows={1}
               value={text}
               placeholder={selectedTitles.length ? 'Tanya tentang yang dipilih…' : 'Tanya, mis. "$KRYA ARB 4 hari, ada apa?"'}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value)
+                setPbIndex(0)
+              }}
               onKeyDown={(e) => {
+                if (pbQuery !== null && pbMatches.length) {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setPbIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : pbMatches.length - 1)) % pbMatches.length)
+                    return
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault()
+                    usePlaybook(pbMatches[Math.min(pbIndex, pbMatches.length - 1)])
+                    return
+                  }
+                }
+                if (e.key === 'Escape' && pbQuery !== null) {
+                  e.preventDefault()
+                  setText('')
+                  return
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   send()
