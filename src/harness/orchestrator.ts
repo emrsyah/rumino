@@ -1,0 +1,228 @@
+import { execFileSync } from 'node:child_process'
+import type { Agent, Board } from './board'
+import { uid } from './board'
+import { type SectorsSource, sectorsFromEnv } from './data/sources'
+import { systemPrompt } from './prompt'
+import { runReplay } from './replay'
+import { type ToolCtx, type ToolName, runTool, toolSpecs } from './tools'
+
+export type BrainKind = 'claude-code' | 'codex' | 'anthropic' | 'replay'
+
+export interface BrainStatus {
+  kind: BrainKind
+  label: string
+  ready: boolean
+  detail: string
+}
+
+function hasCli(cmd: string): boolean {
+  try {
+    execFileSync(cmd, ['--version'], { stdio: 'ignore', timeout: 5000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Pick the brain: env override, else the user's Claude Code login, else the scripted demo. */
+export function brainStatus(env = process.env): BrainStatus {
+  const want = env.RUMINO_BRAIN as BrainKind | undefined
+  if (want === 'replay') return { kind: 'replay', label: 'Demo (tanpa AI)', ready: true, detail: 'Skrip contoh, data fiktif' }
+  if (want === 'anthropic' || (!want && env.ANTHROPIC_API_KEY && !hasCli('claude')))
+    return {
+      kind: 'anthropic',
+      label: 'Claude API',
+      ready: Boolean(env.ANTHROPIC_API_KEY),
+      detail: env.ANTHROPIC_API_KEY ? 'Kunci API' : 'ANTHROPIC_API_KEY belum diisi',
+    }
+  if (want === 'codex') return { kind: 'codex', label: 'Codex', ready: hasCli('codex'), detail: 'Login ChatGPT di mesin ini' }
+  if (want === 'claude-code' || hasCli('claude'))
+    return { kind: 'claude-code', label: 'Claude Code', ready: hasCli('claude'), detail: 'Langganan kamu · login di mesin ini' }
+  return { kind: 'replay', label: 'Demo (tanpa AI)', ready: true, detail: 'Pasang Claude Code lalu `claude login` untuk agen sungguhan' }
+}
+
+const MAX_PARALLEL = 4
+
+export class Orchestrator {
+  private running = 0
+  private queue: Array<() => void> = []
+  readonly sectors: SectorsSource
+  readonly brain: BrainStatus
+  private aborts = new Map<string, AbortController>()
+
+  constructor(
+    readonly board: Board,
+    opts: { sectors?: SectorsSource; brain?: BrainStatus } = {},
+  ) {
+    this.sectors = opts.sectors ?? sectorsFromEnv()
+    this.brain = opts.brain ?? brainStatus()
+    board.brain = this.brain.label
+  }
+
+  ctx(agentId: string): ToolCtx {
+    return { board: this.board, agentId, sectors: this.sectors, spawn: (i) => this.spawn(i) }
+  }
+
+  /** Start a run for a user question: one planner agent that may spawn workers. */
+  ask(question: string, context: string[] = []) {
+    if (!this.board.prompt) this.board.setMeta(question.slice(0, 60), question)
+    const id = this.addAgent({
+      code: 'PR',
+      name: 'Perencana',
+      task: question + (context.length ? `\nKonteks dari papan: ${context.join('; ')}` : ''),
+    })
+    this.board.log(id, `Pertanyaan: ${question}`)
+    if (this.brain.kind === 'replay') {
+      void runReplay(this, id, question).catch((e) => this.fail(id, e))
+      return id
+    }
+    this.schedule(id, 'planner')
+    return id
+  }
+
+  spawn(i: { code: string; name: string; task: string; parentId: string }): string {
+    const id = this.addAgent(i)
+    if (this.brain.kind !== 'replay') this.schedule(id, 'worker')
+    return id
+  }
+
+  addAgent(i: { code: string; name: string; task: string; parentId?: string }): string {
+    const agent: Agent = {
+      id: uid('ag'),
+      code: i.code,
+      name: i.name,
+      task: i.task,
+      parentId: i.parentId,
+      status: 'queued',
+      step: 'Menunggu giliran',
+      startedAt: Date.now(),
+    }
+    this.board.upsertAgent(agent)
+    return agent.id
+  }
+
+  stop(agentId?: string) {
+    for (const [id, c] of this.aborts) {
+      if (!agentId || id === agentId) {
+        c.abort()
+        this.board.patchAgent(id, { status: 'stopped', step: 'Dihentikan', endedAt: Date.now() })
+      }
+    }
+  }
+
+  private fail(id: string, e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e)
+    this.board.patchAgent(id, { status: 'failed', step: msg.slice(0, 120), endedAt: Date.now() })
+    this.board.log(id, `Gagal: ${msg.slice(0, 200)}`)
+  }
+
+  private schedule(id: string, role: 'planner' | 'worker') {
+    const start = () => {
+      this.running++
+      const ac = new AbortController()
+      this.aborts.set(id, ac)
+      this.board.patchAgent(id, { status: 'running', step: 'Mulai' })
+      this.runBrain(id, role, ac)
+        .then(() => {
+          const a = this.board.agents.get(id)
+          if (a && a.status === 'running') this.board.patchAgent(id, { status: 'done', endedAt: Date.now() })
+        })
+        .catch((e) => this.fail(id, e))
+        .finally(() => {
+          this.aborts.delete(id)
+          this.running--
+          this.queue.shift()?.()
+        })
+    }
+    if (this.running < MAX_PARALLEL) start()
+    else this.queue.push(start)
+  }
+
+  private async runBrain(id: string, role: 'planner' | 'worker', abortController: AbortController) {
+    const signal = abortController.signal
+    const agent = this.board.agents.get(id)
+    if (!agent) return
+    const { chat, toolDefinition } = await import('@tanstack/ai')
+    const ctx = this.ctx(id)
+    const tools = (Object.keys(toolSpecs) as ToolName[])
+      .filter((n) => role === 'planner' || n !== 'spawn_agent')
+      .map((name) =>
+        toolDefinition({ name, description: toolSpecs[name].description, inputSchema: toolSpecs[name].input }).server(
+          async (input: unknown) => runTool(ctx, name, input),
+        ),
+      )
+    const system = systemPrompt({ role, agentName: agent.name, memory: this.board.memory, source: this.sectors.kind })
+    const messages = [{ role: 'user' as const, content: agent.task }]
+
+    let stream: AsyncIterable<{ type: string; delta?: string }>
+    if (this.brain.kind === 'anthropic') {
+      const { anthropicText } = await import('@tanstack/ai-anthropic')
+      const model = (process.env.RUMINO_MODEL ?? 'claude-sonnet-4-6') as Parameters<typeof anthropicText>[0]
+      stream = chat({
+        adapter: anthropicText(model),
+        systemPrompts: [system],
+        messages,
+        tools,
+        abortController,
+        threadId: `${this.board.id}:${id}`,
+      }) as never
+    } else {
+      // A coding agent on the user's own machine, signed in with their own plan
+      // (`claude login` / `codex login`). No container: the local-process provider
+      // runs the CLI on the host, the way pen.dev does.
+      const { defineSandbox, withSandbox } = await import('@tanstack/ai-sandbox')
+      const { localProcessSandbox } = await import('@tanstack/ai-sandbox-local-process')
+      const sandbox = defineSandbox({
+        id: 'rumino-local',
+        provider: localProcessSandbox({
+          scrubEnv: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_API_KEY'],
+          passEnv: ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_EXTRA_CA_CERTS'],
+        }),
+        lifecycle: { reuse: 'none', destroyOnComplete: true },
+        fileEvents: false,
+      })
+      let adapter: unknown
+      if (this.brain.kind === 'codex') {
+        const { codexText } = await import('@tanstack/ai-codex')
+        const model = (process.env.RUMINO_MODEL ?? 'gpt-5.3-codex') as Parameters<typeof codexText>[0]
+        adapter = codexText(model, { authMode: 'host', sandboxMode: 'read-only' } as never)
+      } else {
+        const { claudeCodeText } = await import('@tanstack/ai-claude-code')
+        const model = (process.env.RUMINO_MODEL ?? 'sonnet') as Parameters<typeof claudeCodeText>[0]
+        adapter = claudeCodeText(model, {
+          authMode: 'host',
+          permissionMode: 'default',
+          // Only Rumino's tools: no file, shell or web access for the brain.
+          disallowedTools: ['Bash', 'Edit', 'Write', 'Read', 'Glob', 'Grep', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Task'],
+          systemPromptMode: 'append',
+          emitDiff: false,
+        })
+      }
+      stream = chat({
+        adapter: adapter as never,
+        systemPrompts: [system],
+        messages,
+        tools,
+        abortController,
+        threadId: `${this.board.id}:${id}`,
+        middleware: [withSandbox(sandbox)],
+      }) as never
+    }
+    for await (const chunk of stream) {
+      if (signal.aborted) break
+      if (chunk.type === 'RUN_ERROR') throw new Error((chunk as { message?: string }).message ?? 'Brain error')
+    }
+  }
+}
+
+const g = globalThis as unknown as { ruminoOrch?: Map<string, Orchestrator> }
+const orchs = (g.ruminoOrch ??= new Map())
+
+export function orchestratorFor(board: Board): Orchestrator {
+  let o = orchs.get(board.id)
+  if (!o) {
+    o = new Orchestrator(board)
+    orchs.set(board.id, o)
+  }
+  return o
+}

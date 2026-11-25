@@ -1,0 +1,154 @@
+import type { Agent } from '#/harness/board'
+
+const TINTS: Record<string, [string, string]> = {
+  HR: ['#E6F0FB', '#0054A5'],
+  BR: ['#E4F3EA', '#1A6640'],
+  KP: ['#EFE9FA', '#5B3A9E'],
+  BK: ['#FBEBDD', '#8F420F'],
+}
+const NEUTRAL: [string, string] = ['#EDEDEC', '#45464D']
+
+export function AgentTag({ agent }: { agent: Pick<Agent, 'code' | 'name'> }) {
+  const [bg, fg] = TINTS[agent.code] ?? NEUTRAL
+  return (
+    <span className="tag" style={{ background: bg, color: fg }} title={agent.name}>
+      {agent.code}
+    </span>
+  )
+}
+
+export function Spinner({ size = 11 }: { size?: number }) {
+  return (
+    <svg className="spin" width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <circle cx="6" cy="6" r="4.5" stroke="rgba(0,0,0,0.12)" strokeWidth="1.5" />
+      <path d="M6 1.5 A4.5 4.5 0 0 1 10.5 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function Check() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 6.2 L5 8.5 L9.5 3.5" />
+    </svg>
+  )
+}
+
+const LABEL: Record<Agent['status'], string> = {
+  queued: 'Menunggu giliran',
+  running: 'Berjalan',
+  waiting: 'Menunggu kamu',
+  done: 'Selesai',
+  failed: 'Gagal',
+  stopped: 'Dihentikan',
+}
+
+export function StatusText({ agent }: { agent: Agent }) {
+  const s = agent.status
+  const color = s === 'waiting' ? '#A1490C' : s === 'failed' ? 'var(--down)' : 'var(--ink-3)'
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color, fontWeight: s === 'waiting' ? 500 : 400 }}>
+      {s === 'running' && <Spinner />}
+      {s === 'done' && <Check />}
+      {s === 'waiting' && <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--wait)' }} />}
+      {LABEL[s]}
+    </span>
+  )
+}
+
+export const Icon = {
+  select: (
+    <svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true">
+      <path d="M2.5 1.5 L2.5 11.5 L5.3 8.9 L7.4 12.8 L8.9 12 L6.9 8.2 L10.6 8.2 Z" fill="currentColor" />
+    </svg>
+  ),
+  hand: (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 8 V3.5 a1 1 0 0 1 2 0 V7 M7 6.5 V2.5 a1 1 0 0 1 2 0 V7 M9 6.5 V3.5 a1 1 0 0 1 2 0 V8 M11 7 a1 1 0 0 1 2 0 V10 a4.5 4.5 0 0 1 -8.4 2.2 L3.2 9.6 a1 1 0 0 1 1.7 -1.1 L5 8.7" />
+    </svg>
+  ),
+  note: (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 2.5 H13 V10 L9.5 13.5 H3 Z" />
+      <path d="M9.5 13.5 V10 H13" />
+    </svg>
+  ),
+  arrow: (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 13 L13 3" />
+      <path d="M7 3 H13 V9" />
+    </svg>
+  ),
+  send: (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 13 V3" />
+      <path d="M3.5 7.5 L8 3 L12.5 7.5" />
+    </svg>
+  ),
+  stop: (
+    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+      <rect x="2" y="2" width="8" height="8" rx="1.5" fill="currentColor" />
+    </svg>
+  ),
+  spark: (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+      <path d="M6 0.8 L7 4.6 L11 6 L7 7.4 L6 11.2 L5 7.4 L1 6 L5 4.6 Z" fill="#C46A45" />
+    </svg>
+  ),
+  logo: (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+      <rect width="20" height="20" rx="6" fill="#111113" />
+      <path d="M6 14 V8.5 C6 7 7 6 8.5 6 H11" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="13.5" cy="13.5" r="1.9" fill="#FFFFFF" />
+    </svg>
+  ),
+}
