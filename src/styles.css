@@ -475,3 +475,39 @@ button {
   border-bottom-left-radius: 12px;
   border-bottom-right-radius: 12px;
 }
+
+/* parallel-agents selector in the prompt: a native select dressed as a ghost button */
+.parallel {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.parallel select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  outline: none;
+}
+.parallel:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .parallel:hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: var(--ink);
+  }
+}

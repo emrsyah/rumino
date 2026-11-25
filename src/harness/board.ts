@@ -14,6 +14,10 @@ export interface Agent {
   parentId?: string
   /** 'mcp' when an external coding agent drives this agent through Rumino's MCP server. */
   via?: 'rumino' | 'mcp'
+  /** Index into the agent palette: every agent on a board gets its own colour (tag, cursor, frame). */
+  color: number
+  /** Optional step counter for the progress line on the agent's frame. */
+  progress?: { done: number; total: number }
   startedAt: number
   endedAt?: number
 }
@@ -34,6 +38,8 @@ export interface Frame {
   credits: number
   pinned: boolean // the user moved it, layout must not touch it
   ghost?: { prompt: string } // an unexplored suggestion
+  /** The block type the agent intends to place: drives the work-in-progress skeleton. */
+  intent?: string
   /** 'prompt': a question someone asked, shown as a card where the work starts */
   kind?: 'prompt'
   askedAt?: number
@@ -76,6 +82,7 @@ export interface BoardSnapshot {
   memory: string[]
   credits: { used: number; limit: number }
   brain: string
+  parallel: number
 }
 
 export type BoardEvent =
@@ -85,7 +92,7 @@ export type BoardEvent =
   | { type: 'arrow'; arrow: Arrow }
   | { type: 'agent'; agent: Agent }
   | { type: 'timeline'; item: TimelineItem }
-  | { type: 'meta'; title: string; prompt?: string; credits: BoardSnapshot['credits'] }
+  | { type: 'meta'; title: string; prompt?: string; credits: BoardSnapshot['credits']; parallel?: number }
 
 let seq = 0
 export const uid = (p: string) => `${p}_${(++seq).toString(36)}${Math.random().toString(36).slice(2, 6)}`
@@ -106,6 +113,12 @@ export class Board {
   timeline: TimelineItem[] = []
   memory: string[] = []
   credits = { used: 0, limit: 5000 }
+  /** Max agents running at once (set per question; see parallel.ts). */
+  parallel = 4
+  private colorSeq = 0
+  nextColor() {
+    return this.colorSeq++
+  }
   private answers = new Map<string, (answer: string) => void>()
   private refSeq = 0
 
@@ -128,6 +141,7 @@ export class Board {
       memory: this.memory,
       credits: this.credits,
       brain: this.brain,
+      parallel: this.parallel,
     }
   }
 
@@ -138,14 +152,14 @@ export class Board {
   setMeta(title: string, prompt?: string) {
     this.title = title
     this.prompt = prompt
-    this.emit({ type: 'meta', title, prompt, credits: this.credits })
+    this.emit({ type: 'meta', title, prompt, credits: this.credits, parallel: this.parallel })
   }
 
   addRef(r: Omit<DataRef, 'id'>): DataRef {
     const ref = { ...r, id: `dr_${++this.refSeq}` }
     this.refs.set(ref.id, ref)
     this.credits.used += r.credits
-    this.emit({ type: 'meta', title: this.title, prompt: this.prompt, credits: this.credits })
+    this.emit({ type: 'meta', title: this.title, prompt: this.prompt, credits: this.credits, parallel: this.parallel })
     return ref
   }
 

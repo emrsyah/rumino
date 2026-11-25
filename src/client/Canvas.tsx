@@ -16,7 +16,8 @@ import type { Agent, Arrow, Frame } from '#/harness/board'
 import { BlockView, useDataRef } from './blocks'
 import { useCelebrating, useFirstTime } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
-import { AgentTag, Check, StatusText, tintFor } from './ui'
+import { AgentTag, Check, StatusText, agentLook } from './ui'
+import { Progress, Skeleton } from './Working'
 
 const FRAME_TYPE = 'rm-frame'
 
@@ -212,12 +213,20 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
     )
   }
   const q = frame.question
+  // the agent is still building this frame: skeleton + progress, outlined in the agent's colour
+  const working = Boolean(agent && frame.blocks.length === 0 && !q && (agent.status === 'running' || agent.status === 'queued'))
   return (
     <div
       className={`frame${enter}${selected ? ' is-selected' : ''}`}
       data-lifting={lifting}
       data-celebrate={celebrating}
-      style={{ '--d': `${Math.min(520, Math.max(0, frame.x) / 3 + Math.max(0, frame.y) / 8)}ms` } as CSSProperties}
+      data-working={working}
+      style={
+        {
+          '--d': `${Math.min(520, Math.max(0, frame.x) / 3 + Math.max(0, frame.y) / 8)}ms`,
+          '--agent': agent ? agentLook(agent).ring : 'transparent',
+        } as CSSProperties
+      }
     >
       <div className="frame-head">
         {agent && <AgentTag agent={agent} />}
@@ -226,10 +235,10 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
         <span style={{ marginLeft: 'auto' }}>{agent && <StatusText agent={agent} />}</span>
       </div>
       <div className="frame-body">
-        {frame.blocks.length === 0 && !q && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <span className="skel" style={{ height: 8, width: '80%' }} />
-            <span className="skel" style={{ height: 8, width: '50%' }} />
+        {frame.blocks.length === 0 && !q && <Skeleton intent={frame.intent} />}
+        {working && agent && (
+          <div style={{ marginTop: 'auto' }}>
+            <Progress agent={agent} />
           </div>
         )}
         {frame.blocks.map((b, i) => (
@@ -364,17 +373,48 @@ function useFrameBoxes(): Record<string, Box> {
   )
 }
 
+/** Behind the frames: arrows. */
 function OnCanvas() {
   const { state } = useBoard(useContext(BoardIdContext))
   const boxes = useFrameBoxes()
+  return <Links arrows={state.arrows} boxes={boxes} />
+}
+
+/** In front of the frames: agent cursors. The wrapper follows the camera instantly (panning is
+ *  high-frequency, so no transition there); each cursor glides in page space inside it. */
+function InFront() {
+  const editor = useEditor()
+  const { state } = useBoard(useContext(BoardIdContext))
+  const boxes = useFrameBoxes()
+  const cam = useValue('camera', () => editor.getCamera(), [editor])
   return (
-    <>
-      <Links arrows={state.arrows} boxes={boxes} />
-      <Cursors agents={state.agents} frames={state.frames} boxes={boxes} />
-    </>
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        overflow: 'hidden',
+        pointerEvents: 'none',
+        zIndex: 250,
+      }}
+    >
+      <div
+        style={
+          {
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            transformOrigin: '0 0',
+            transform: `scale(${cam.z}) translate(${cam.x}px, ${cam.y}px)`,
+            '--iz': 1 / cam.z,
+          } as CSSProperties
+        }
+      >
+        <Cursors agents={state.agents} frames={state.frames} boxes={boxes} />
+      </div>
+    </div>
   )
 }
-const components = { OnTheCanvas: OnCanvas }
+const components = { OnTheCanvas: OnCanvas, InFrontOfTheCanvas: InFront }
 
 function ArrowPath({ a, d, labelAt }: { a: Arrow; d: string; labelAt: { x: number; y: number } }) {
   // arrows draw from source to target the first time they appear
@@ -458,7 +498,8 @@ function Links({ arrows, boxes }: { arrows: Arrow[]; boxes: Record<string, Box> 
 function Cursors({ agents, frames, boxes }: { agents: Agent[]; frames: Map<string, Frame>; boxes: Record<string, Box> }) {
   const all = [...frames.values()]
   const prompt = all.filter((f) => f.kind === 'prompt').at(-1)
-  const active = agents.filter((a) => a.status === 'running' || a.status === 'waiting' || a.status === 'queued')
+  // only agents that are actually doing something get a cursor; queued ones wait off-stage
+  const active = agents.filter((a) => a.status === 'running' || a.status === 'waiting')
   return (
     <>
       {active.map((a, i) => {
@@ -469,27 +510,25 @@ function Cursors({ agents, frames, boxes }: { agents: Agent[]; frames: Map<strin
         const jitter = ((a.id.charCodeAt(a.id.length - 1) % 7) - 3) * 6
         const x = own ? box.x + box.w * 0.62 + jitter : box.x + 40 + i * 26
         const y = own ? (a.status === 'waiting' ? box.y + box.h - 52 : box.y + Math.min(box.h * 0.5, 160) + jitter) : box.y + box.h + 14
-        const [bg, fg] = tintFor(a.code)
+        const look = agentLook(a)
         const at = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
         return (
-          <div
-            key={a.id}
-            className="rm-cursor"
-            data-state="enter"
-            style={{ transform: at, '--at': at } as CSSProperties}
-            aria-hidden="true"
-          >
-            <svg width="14" height="16" viewBox="0 0 14 16">
-              <path
-                d="M1 1 L1 13 L4.5 9.8 L7 15 L9 14.2 L6.6 9 L11.5 9 Z"
-                fill={fg}
-                stroke="#fff"
-                strokeWidth="1.2"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span className="rm-cursor-label" style={{ background: bg, color: fg }}>
-              {a.name}
+          // outer element moves (transition), inner element pops in once (animation): kept apart so
+          // the entrance animation never holds `transform` and blocks the glide
+          <div key={a.id} className="rm-cursor" style={{ transform: at }} aria-hidden="true">
+            <span className="rm-cursor-in">
+              <svg width="14" height="16" viewBox="0 0 14 16">
+                <path
+                  d="M1 1 L1 13 L4.5 9.8 L7 15 L9 14.2 L6.6 9 L11.5 9 Z"
+                  fill={look.color}
+                  stroke="#fff"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span className="rm-cursor-label" style={{ background: look.color, color: look.onColor }}>
+                {a.name}
+              </span>
             </span>
           </div>
         )

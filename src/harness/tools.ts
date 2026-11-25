@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { type Block, blockSchema, catalogue, checkDataSlots } from './blocks'
+import { type Block, type BlockType, blockSchema, blockSchemas, catalogue, checkDataSlots } from './blocks'
 import { Board, type Frame, uid } from './board'
 import { inferFields, preview } from './data/refs'
 import type { SectorsSource } from './data/sources'
@@ -67,7 +67,15 @@ export const toolSpecs = {
   },
   create_frame: {
     description: 'Create your own frame on the board. You may only write inside frames you created.',
-    input: z.object({ title: z.string().max(48), subtitle: z.string().max(48).optional(), near: z.string().optional() }),
+    input: z.object({
+      title: z.string().max(48),
+      subtitle: z.string().max(48).optional(),
+      near: z.string().optional(),
+      intent: z
+        .enum(Object.keys(blockSchemas) as [BlockType, ...BlockType[]])
+        .optional()
+        .describe('Block type you will place; shows a matching skeleton while you work.'),
+    }),
   },
   place: {
     description:
@@ -97,8 +105,8 @@ export const toolSpecs = {
     input: z.object({ near: z.string(), prompts: z.array(z.string().max(60)).min(1).max(3) }),
   },
   set_step: {
-    description: 'Tell the user what you are doing right now (short, Bahasa).',
-    input: z.object({ text: z.string().max(80) }),
+    description: 'Tell the user what you are doing right now (short, Bahasa). Optional done/total drives the progress line on your frame.',
+    input: z.object({ text: z.string().max(80), done: z.number().int().min(0).optional(), total: z.number().int().min(1).optional() }),
   },
   spawn_agent: {
     description: 'Start a parallel sub-agent for one part of the plan. code = two capital letters shown in its tag.',
@@ -159,9 +167,10 @@ export const toolImpls: { [N in ToolName]: (ctx: ToolCtx, input: Input<N>) => Pr
     return { blocks: catalogue() }
   },
 
-  async create_frame(ctx, { title, subtitle, near }) {
-    const f = ctx.board.createFrame(ctx.agentId, title, { w: 272, h: 120 }, near)
-    if (subtitle) ctx.board.updateFrame(f.id, { subtitle })
+  async create_frame(ctx, { title, subtitle, near, intent }) {
+    // size the placeholder like the block it will hold, so the board doesn't jump when it lands
+    const f = ctx.board.createFrame(ctx.agentId, title, intent ? Board.sizeFor([{ type: intent } as Block]) : { w: 272, h: 120 }, near)
+    if (subtitle || intent) ctx.board.updateFrame(f.id, { subtitle, intent })
     return { frameId: f.id }
   },
 
@@ -230,8 +239,8 @@ export const toolImpls: { [N in ToolName]: (ctx: ToolCtx, input: Input<N>) => Pr
     return { ok: true }
   },
 
-  async set_step(ctx, { text }) {
-    ctx.board.patchAgent(ctx.agentId, { step: text })
+  async set_step(ctx, { text, done, total }) {
+    ctx.board.patchAgent(ctx.agentId, { step: text, progress: total ? { done: Math.min(done ?? 0, total), total } : undefined })
     return { ok: true }
   },
 

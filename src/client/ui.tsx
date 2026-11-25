@@ -1,21 +1,37 @@
 import type { Agent } from '#/harness/board'
 
-const TINTS: Record<string, [string, string]> = {
-  HR: ['#E6F0FB', '#0054A5'],
-  BR: ['#E4F3EA', '#1A6640'],
-  KP: ['#EFE9FA', '#5B3A9E'],
-  BK: ['#FBEBDD', '#8F420F'],
-}
-const NEUTRAL: [string, string] = ['#EDEDEC', '#45464D']
+// Agent identity colours: the dataviz reference categorical palette, validated against the
+// canvas (#F4F4F3). Light hues sit below 3:1, so a colour never appears without its name/code.
+const AGENT_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+// text inside a coloured fill: white or near-black by the fill's luminance
+const ON_COLOR = ['#fff', '#111113', '#111113', '#111113', '#111113', '#fff', '#fff', '#fff']
 
-export function tintFor(code: string): [string, string] {
-  return TINTS[code] ?? NEUTRAL
+export interface AgentLook {
+  color: string
+  tint: string
+  ring: string
+  onColor: string
 }
 
-export function AgentTag({ agent }: { agent: Pick<Agent, 'code' | 'name'> }) {
-  const [bg, fg] = TINTS[agent.code] ?? NEUTRAL
+export function agentLook(agent: Pick<Agent, 'color' | 'code'>): AgentLook {
+  const i = (agent.code === 'PR' ? 0 : agent.color) % AGENT_COLORS.length
+  const color = agent.code === 'PR' ? '#45464D' : AGENT_COLORS[i]
+  return {
+    color,
+    tint: `color-mix(in oklab, ${color} 15%, white)`,
+    ring: `color-mix(in oklab, ${color} 45%, transparent)`,
+    onColor: agent.code === 'PR' ? '#fff' : ON_COLOR[i],
+  }
+}
+
+export function AgentTag({ agent }: { agent: Pick<Agent, 'code' | 'name' | 'color'> }) {
+  const look = agentLook(agent)
   return (
-    <span className="tag" style={{ background: bg, color: fg }} title={agent.name}>
+    <span
+      className="tag"
+      style={{ background: look.tint, color: 'var(--ink)', boxShadow: `inset 0 0 0 1px ${look.ring}` }}
+      title={agent.name}
+    >
       {agent.code}
     </span>
   )

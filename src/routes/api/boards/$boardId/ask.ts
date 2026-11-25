@@ -7,10 +7,20 @@ export const Route = createFileRoute('/api/boards/$boardId/ask')({
   server: {
     handlers: {
       POST: async ({ params, request }) => {
-        const { question, context, near } = await body<{ question?: string; context?: string[]; near?: string }>(request)
+        const { question, context, near, parallel } = await body<{
+          question?: string
+          context?: string[]
+          near?: string
+          parallel?: unknown
+        }>(request)
         if (!question?.trim()) return json({ ok: false, error: 'Pertanyaan kosong' }, 400)
         const orch = orchestratorFor(getBoard(params.boardId))
-        const agentId = orch.ask(question.trim().slice(0, 500), (context ?? []).slice(0, 10), typeof near === 'string' ? near : undefined)
+        const agentId = orch.ask(
+          question.trim().slice(0, 500),
+          (context ?? []).slice(0, 10),
+          typeof near === 'string' ? near : undefined,
+          typeof parallel === 'number' ? parallel : 'auto',
+        )
         return json({ ok: true, agentId })
       },
     },

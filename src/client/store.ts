@@ -19,6 +19,7 @@ const empty = (id: string): BoardState => ({
   memory: [],
   credits: { used: 0, limit: 5000 },
   brain: '',
+  parallel: 4,
   connected: false,
 })
 
@@ -43,7 +44,7 @@ function reduce(s: BoardState, e: BoardEvent): BoardState {
     case 'timeline':
       return { ...s, timeline: [...s.timeline, e.item] }
     case 'meta':
-      return { ...s, title: e.title, prompt: e.prompt, credits: e.credits }
+      return { ...s, title: e.title, prompt: e.prompt, credits: e.credits, parallel: e.parallel ?? s.parallel }
   }
 }
 
@@ -91,7 +92,8 @@ class BoardStore {
     }).then((r) => r.json())
   }
 
-  ask = (question: string, context: string[] = [], near?: string) => this.post('ask', { question, context, near })
+  ask = (question: string, context: string[] = [], near?: string, parallel?: 'auto' | number) =>
+    this.post('ask', { question, context, near, parallel })
   answer = (questionId: string, answer: string) => this.post('answer', { questionId, answer })
   stop = (agentId?: string) => this.post('stop', { agentId })
   moveFrame = (id: string, x: number, y: number) => this.post('frames', { id, x, y }, 'PATCH')

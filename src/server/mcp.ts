@@ -143,11 +143,21 @@ export function buildMcpServer(baseUrl: string): McpServer {
       title: "Ask Rumino's own agents",
       description:
         "Let Rumino's built-in agents answer a question on the board (they run on the server's AI). Returns immediately; use rumino_read_board to follow progress.",
-      inputSchema: { boardId, question: z.string().min(1).max(500) },
+      inputSchema: {
+        boardId,
+        question: z.string().min(1).max(500),
+        parallel: z
+          .number()
+          .int()
+          .min(1)
+          .max(8)
+          .optional()
+          .describe('Max agents running at once. A number in the question ("pakai 6 agen") wins.'),
+      },
     },
-    async ({ boardId: id, question }) => {
+    async ({ boardId: id, question, parallel }) => {
       const b = getBoard(id)
-      const agent = orchestratorFor(b).ask(question)
+      const agent = orchestratorFor(b).ask(question, [], undefined, parallel ?? 'auto')
       return text({ ok: true, plannerAgentId: agent, url: `${baseUrl}/papan/${b.id}` })
     },
   )

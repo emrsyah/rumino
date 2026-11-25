@@ -127,8 +127,14 @@
     opacity 200ms ease;
   will-change: transform;
 }
-.rm-cursor[data-state='enter'] {
-  animation: rm-pop-html 300ms var(--ease-out-back) both;
+.rm-cursor-in {
+  display: flex;
+  align-items: flex-start;
+  gap: 1px;
+  transform-origin: 0 0;
+  /* keep cursors the same size on screen at any zoom */
+  scale: var(--iz, 1);
+  animation: rm-cursor-in 300ms var(--ease-out-back) both;
 }
 .rm-cursor-label {
   margin-top: 11px;
@@ -140,10 +146,10 @@
     0 0 0 1px rgba(0, 0, 0, 0.06),
     0 2px 6px -2px rgba(0, 0, 0, 0.15);
 }
-@keyframes rm-pop-html {
+@keyframes rm-cursor-in {
   from {
     opacity: 0;
-    transform: var(--at) scale(0.85);
+    transform: scale(0.85);
   }
 }
 
@@ -326,7 +332,8 @@
   .rm-attn,
   .rm-ask-in,
   .rm-popover,
-  .rm-suggest {
+  .rm-suggest,
+  .rm-cursor-in {
     animation-name: rm-fade;
     animation-delay: 0ms;
   }
@@ -352,5 +359,38 @@
     to {
       opacity: 0;
     }
+  }
+}
+
+/* ---- work in progress: frame outlined in the agent's colour, progress line ---- */
+.frame[data-working='true'] {
+  box-shadow:
+    0 0 0 1.5px var(--agent),
+    0 1px 2px -1px rgba(0, 0, 0, 0.06);
+}
+.rm-progress {
+  transform-origin: 0 50%;
+  transition: transform 420ms var(--ease-out);
+}
+/* constant motion while the length is unknown → linear */
+.rm-progress-indeterminate {
+  animation: rm-indeterminate 1.2s linear infinite;
+}
+@keyframes rm-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rm-progress {
+    transition: none;
+  }
+  .rm-progress-indeterminate {
+    animation: none;
+    width: 100% !important;
+    opacity: 0.4;
   }
 }

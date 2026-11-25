@@ -3,6 +3,7 @@ import type { Agent, Board } from './board'
 import { uid } from './board'
 import { type SectorsSource, sectorsFromEnv } from './data/sources'
 import { systemPrompt } from './prompt'
+import { type ParallelSetting, resolveParallel } from './parallel'
 import { runReplay } from './replay'
 import { type ToolCtx, type ToolName, runTool, toolSpecs } from './tools'
 
@@ -41,8 +42,6 @@ export function brainStatus(env = process.env): BrainStatus {
   return { kind: 'replay', label: 'Demo (tanpa AI)', ready: true, detail: 'Pasang Claude Code lalu `claude login` untuk agen sungguhan' }
 }
 
-const MAX_PARALLEL = 4
-
 export class Orchestrator {
   private running = 0
   private queue: Array<() => void> = []
@@ -64,8 +63,12 @@ export class Orchestrator {
   }
 
   /** Start a run for a user question: one planner agent that may spawn workers. */
-  ask(question: string, context: string[] = [], near?: string) {
+  ask(question: string, context: string[] = [], near?: string, parallel?: ParallelSetting) {
+    // How many agents may run at once: what the question asks for wins over the selector.
+    const p = resolveParallel(question, parallel)
+    this.board.parallel = p.n
     if (!this.board.prompt) this.board.setMeta(question.slice(0, 60), question)
+    else this.board.setMeta(this.board.title, this.board.prompt)
     // The question becomes a card on the board. A clicked ghost suggestion turns into it in place.
     const ghost = near ? this.board.frames.get(near) : undefined
     const size = { w: 360, h: 64 }
@@ -86,6 +89,11 @@ export class Orchestrator {
       task: question + (context.length ? `\nKonteks dari papan: ${context.join('; ')}` : ''),
     })
     this.board.log(id, `Pertanyaan: ${question}`)
+    this.board.log(
+      id,
+      `Maks ${p.n} agen paralel${p.source === 'question' ? ' (diminta di pertanyaan)' : p.source === 'setting' ? '' : ' (otomatis)'}`,
+    )
+    this.drain()
     if (this.brain.kind === 'replay') {
       void runReplay(this, id, question).catch((e) => this.fail(id, e))
       return id
@@ -108,6 +116,7 @@ export class Orchestrator {
       task: i.task,
       parentId: i.parentId,
       via: i.via ?? 'rumino',
+      color: this.board.nextColor(),
       status: 'queued',
       step: 'Menunggu giliran',
       startedAt: Date.now(),
@@ -131,9 +140,31 @@ export class Orchestrator {
     this.board.log(id, `Gagal: ${msg.slice(0, 200)}`)
   }
 
+  /** Take a concurrency slot (the planner does not count: it mostly waits on its workers). */
+  slot<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const start = () => {
+        this.running++
+        this.board.patchAgent(id, { status: 'running', step: 'Mulai' })
+        fn()
+          .then(resolve, reject)
+          .finally(() => {
+            this.running--
+            this.drain()
+          })
+      }
+      this.queue.push(start)
+      this.drain()
+    })
+  }
+
+  private drain() {
+    while (this.running < this.board.parallel && this.queue.length) this.queue.shift()?.()
+  }
+
   private schedule(id: string, role: 'planner' | 'worker') {
     const start = () => {
-      this.running++
+      if (role !== 'planner') this.running++
       const ac = new AbortController()
       this.aborts.set(id, ac)
       this.board.patchAgent(id, { status: 'running', step: 'Mulai' })
@@ -145,12 +176,15 @@ export class Orchestrator {
         .catch((e) => this.fail(id, e))
         .finally(() => {
           this.aborts.delete(id)
-          this.running--
-          this.queue.shift()?.()
+          if (role !== 'planner') this.running--
+          this.drain()
         })
     }
-    if (this.running < MAX_PARALLEL) start()
-    else this.queue.push(start)
+    if (role === 'planner') start()
+    else {
+      this.queue.push(start)
+      this.drain()
+    }
   }
 
   private async runBrain(id: string, role: 'planner' | 'worker', abortController: AbortController) {
@@ -166,7 +200,13 @@ export class Orchestrator {
           async (input: unknown) => runTool(ctx, name, input),
         ),
       )
-    const system = systemPrompt({ role, agentName: agent.name, memory: this.board.memory, source: this.sectors.kind })
+    const system = systemPrompt({
+      role,
+      agentName: agent.name,
+      memory: this.board.memory,
+      source: this.sectors.kind,
+      parallel: this.board.parallel,
+    })
     const messages = [{ role: 'user' as const, content: agent.task }]
 
     let stream: AsyncIterable<{ type: string; delta?: string }>

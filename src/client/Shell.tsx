@@ -77,6 +77,21 @@ export function Shell({ boardId }: { boardId: string }) {
   const [text, setText] = useState('')
   const [tool, setTool] = useState<'select' | 'hand' | 'note' | 'arrow'>('select')
   const [follow, setFollow] = useState(true)
+  // how many agents may run at once; remembered per browser (a convenience, not shared state)
+  const [parallel, setParallel] = useState<'auto' | number>(() => {
+    try {
+      const v = localStorage.getItem('rumino:parallel')
+      return v && v !== 'auto' ? Number(v) : 'auto'
+    } catch {
+      return 'auto'
+    }
+  })
+  const pickParallel = (v: 'auto' | number) => {
+    setParallel(v)
+    try {
+      localStorage.setItem('rumino:parallel', String(v))
+    } catch {}
+  }
   const [activityOpen, setActivityOpen] = useState(false)
   // keyboard toggles are instant (no animation for actions people repeat); clicks animate
   const [instant, setInstant] = useState(false)
@@ -100,8 +115,10 @@ export function Shell({ boardId }: { boardId: string }) {
   })
 
   const agents = useMemo(() => state.agents.toSorted((a, b) => a.startedAt - b.startedAt), [state.agents])
-  const running = agents.filter((a) => a.status === 'running' || a.status === 'queued').length
+  // workers actually running now (the planner mostly waits on them, so it isn't counted)
+  const running = agents.filter((a) => a.status === 'running' && a.code !== 'PR').length
   const waiting = agents.filter((a) => a.status === 'waiting').length
+  const queued = agents.filter((a) => a.status === 'queued').length
   const waitingFrame = [...state.frames.values()].find((f) => f.question && !f.question.answer)
   const selectedTitles = selected.map((id) => state.frames.get(id)?.title).filter(Boolean) as string[]
   const empty = state.connected && state.frames.size === 0 && agents.length === 0
@@ -133,7 +150,7 @@ export function Shell({ boardId }: { boardId: string }) {
   const send = (q = text) => {
     const question = q.trim()
     if (!question) return
-    void store.ask(question, selectedTitles)
+    void store.ask(question, selectedTitles, undefined, parallel)
     const id = ++launchSeq.current
     setLaunches((l) => [...l, { id, text: question }])
     window.setTimeout(() => setLaunches((l) => l.filter((x) => x.id !== id)), 450)
@@ -155,7 +172,7 @@ export function Shell({ boardId }: { boardId: string }) {
         input.current?.focus()
       } else if (e.key === 'Escape' && !inField && activityOpen) {
         toggleActivity(false, true)
-      } else if (e.key === 'Escape' && !inField && running > 0) {
+      } else if (e.key === 'Escape' && !inField && live) {
         void store.stop()
       } else if (!inField && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'i') {
         toggleActivity(!activityOpen, true)
@@ -217,7 +234,7 @@ export function Shell({ boardId }: { boardId: string }) {
             href={`/papan/${boardId}`}
             style={{ background: '#fff', color: 'var(--ink)', boxShadow: 'var(--shadow-surface)' }}
           >
-            {running > 0 ? (
+            {live ? (
               <Spinner size={12} />
             ) : (
               <span style={{ width: 12, display: 'flex', justifyContent: 'center' }}>
@@ -314,7 +331,9 @@ export function Shell({ boardId }: { boardId: string }) {
                       } as React.CSSProperties
                     }
                   >
-                    <AgentTag agent={a} />
+                    <span style={{ opacity: a.status === 'queued' ? 0.45 : 1, transition: 'opacity 200ms ease', display: 'inline-flex' }}>
+                      <AgentTag agent={a} />
+                    </span>
                     {(a.status === 'running' || a.status === 'waiting' || a.status === 'failed') && (
                       <span
                         className="rm-dot"
@@ -335,7 +354,8 @@ export function Shell({ boardId }: { boardId: string }) {
               </span>
               {live ? (
                 <span className="num" style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  {running > 0 ? `${running} berjalan` : 'menunggu'} · {clock}
+                  {running > 0 ? `${running} berjalan` : waiting > 0 ? 'menunggu kamu' : 'menyusun'}
+                  {queued > 0 ? ` · ${queued} antre` : ''} · maks {state.parallel} · {clock}
                   <Spinner />
                 </span>
               ) : (
@@ -366,7 +386,7 @@ export function Shell({ boardId }: { boardId: string }) {
               Menyambung…
             </span>
           )}
-          {running > 0 && (
+          {live && (
             <button type="button" className="ghost" onClick={() => store.stop()}>
               {Icon.stop}Hentikan <span className="kbd">Esc</span>
             </button>
@@ -516,6 +536,49 @@ export function Shell({ boardId }: { boardId: string }) {
                 {Icon.spark}
                 {brain?.label ?? 'Agen'}
               </span>
+              <label
+                className="parallel"
+                title="Berapa agen boleh bekerja bersamaan. Bisa juga ditulis di pertanyaan, mis. “pakai 6 agen”."
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2 3.5 H12" />
+                  <path d="M2 7 H12" />
+                  <path d="M2 10.5 H12" />
+                </svg>
+                <span className="sr-only">Agen paralel</span>
+                <select
+                  value={String(parallel)}
+                  onChange={(e) => pickParallel(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
+                >
+                  <option value="auto">Otomatis</option>
+                  {[1, 2, 4, 6, 8].map((n) => (
+                    <option key={n} value={n}>
+                      {n} agen
+                    </option>
+                  ))}
+                </select>
+                <svg
+                  width="9"
+                  height="9"
+                  viewBox="0 0 10 10"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M2.5 4 L5 6.5 L7.5 4" />
+                </svg>
+              </label>
               <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, marginLeft: 4 }}>
                 <span className="kbd">/</span>fokus
               </span>
