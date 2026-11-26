@@ -2,7 +2,7 @@ import { type CSSProperties, useState } from 'react'
 import type { BlockOf } from '#/harness/blocks'
 import type { Row } from '#/harness/data/sources'
 import { lot, num, pct, price, rupiah, share, shortDate } from '#/lib/format'
-import { type NewsItem, type RecordItem, type TipLine, fieldLabel, openRecord, recordHandlers, rowLines, showTip } from './Detail'
+import { type NewsItem, type RecordItem, type TipLine, fieldLabel, frameOf, openRecord, recordHandlers, rowLines, showTip } from './Detail'
 
 // Renderers for live-data blocks: line, columns, bar-list, table, composition, news-list.
 // Every number is formatted through lib/format; axes carry just enough labels to read values.
@@ -92,7 +92,7 @@ export function useScrub(
         if (e.pointerType !== 'mouse' || !len) return
         const i = at(e)
         setHover(i)
-        showTip({ x: e.clientX, y: e.clientY, ...describe(i) })
+        showTip({ x: e.clientX, y: e.clientY, ...describe(i) }, e.currentTarget)
       },
       onPointerLeave: () => {
         setHover(null)
@@ -103,7 +103,7 @@ export function useScrub(
       onClick: (e: React.MouseEvent<SVGSVGElement>) => {
         if (!len) return
         showTip(null)
-        openRecord(record(at(e)), e.clientX, e.clientY)
+        openRecord(record(at(e)), e.clientX, e.clientY, frameOf(e.currentTarget), e.currentTarget)
       },
       style: { cursor: 'crosshair' } as CSSProperties,
     },

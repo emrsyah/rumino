@@ -83,7 +83,8 @@ export class Orchestrator {
     // How many agents may run at once: what the question asks for wins over the selector.
     const p = resolveParallel(question, parallel)
     this.board.parallel = p.n
-    if (!this.board.prompt) this.board.setMeta(question.slice(0, 60), question)
+    // the first question names the board, unless the user already named it
+    if (!this.board.prompt) this.board.setMeta(this.board.title === 'Papan baru' ? question.slice(0, 60) : this.board.title, question)
     else this.board.setMeta(this.board.title, this.board.prompt)
     // Each question is a run with its own region on the board. A follow-up asked from a frame or a
     // ghost suggestion stays in that frame's region; a fresh question starts a region below the rest.

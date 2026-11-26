@@ -1,14 +1,15 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Editor } from 'tldraw'
 import type { BrainStatus } from '#/harness/orchestrator'
-import { price } from '#/lib/format'
 import { Toaster, toast } from 'sonner'
 import { DetailLayer } from './blocks/Detail'
-import { celebrate, onPromptDraft, waveDelay } from './fx'
+import { type KeyInfo, SettingsList } from './Settings'
+import { type Ticker, TickerOptions, markTickers, searchTickers, tickerQueryAt, useTickers } from './Tickers'
+import { celebrate, markGenesis, onPromptDraft, waveDelay } from './fx'
 import { PLAYBOOKS, type Playbook, fill, useWatchlist, watchlist } from './playbooks'
 import { useBoard } from './store'
-import { AgentTag, Check, Icon, PlaybookIcon, Spinner, StatusText } from './ui'
+import { AgentTag, Check, Icon, PlaybookIcon, Picker, Spinner, StatusText } from './ui'
 
 const Canvas = lazy(() => import('./Canvas').then((m) => ({ default: m.Canvas })))
 
@@ -18,278 +19,6 @@ const SUGGESTIONS = [
   'Peta konglomerasi Grup Contoh dan kinerja sahamnya',
   'Saham dividen rutin 5 tahun dengan yield di atas 6%',
 ]
-
-function McpCard({ boardId }: { boardId: string }) {
-  const [copied, setCopied] = useState(false)
-  const cmd = `claude mcp add -t http rumino ${typeof window === 'undefined' ? '' : window.location.origin}/mcp`
-  return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        padding: 10,
-        borderRadius: 10,
-        background: '#fff',
-        boxShadow: 'var(--shadow-surface)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontWeight: 500 }}>Sambungkan agen</span>
-        <span className="muted" style={{ marginLeft: 'auto', fontSize: 12 }}>
-          MCP
-        </span>
-      </div>
-      <span className="muted" style={{ fontSize: 12, textWrap: 'pretty' }}>
-        Claude Code, Codex atau Cursor bisa bekerja di papan <span className="mono">{boardId}</span>.
-      </span>
-      <button
-        type="button"
-        className="btn mono"
-        style={{
-          justifyContent: 'flex-start',
-          fontSize: 11,
-          height: 'auto',
-          minHeight: 28,
-          padding: '6px 8px',
-          textAlign: 'left',
-          whiteSpace: 'normal',
-          wordBreak: 'break-all',
-        }}
-        onClick={() => {
-          void navigator.clipboard
-            ?.writeText(cmd)
-            .then(() => setCopied(true))
-            .catch(() => toast('Tidak bisa menyalin otomatis', { description: cmd }))
-          window.setTimeout(() => setCopied(false), 1500)
-        }}
-        aria-label="Salin perintah untuk menyambungkan Claude Code"
-      >
-        {copied ? 'Disalin' : cmd}
-      </button>
-    </div>
-  )
-}
-
-type KeyInfo = { origin: 'web' | 'env' | 'none'; masked: string | null }
-
-type PermissionMode = 'allow' | 'ask' | 'deny'
-type CapInfo = { id: string; label: string; hint: string; modes: PermissionMode[] }
-type SettingsData = { permissions: Record<string, PermissionMode>; capabilities: CapInfo[] }
-
-const MODE_LABEL: Record<PermissionMode, string> = { allow: 'Izinkan', ask: 'Tanya', deny: 'Tolak' }
-
-/** What agents may do: each capability allowed, asked first (approval card on the board), or off. */
-function PermissionsCard() {
-  const qc = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const settings = useQuery({
-    queryKey: ['settings'],
-    queryFn: async () => (await (await fetch('/api/settings')).json()) as SettingsData,
-  })
-  const perms = settings.data?.permissions ?? {}
-  const caps = settings.data?.capabilities ?? []
-  const restricted = caps.filter((c) => perms[c.id] && perms[c.id] !== 'allow').length
-
-  const set = async (id: string, mode: PermissionMode) => {
-    // optimistic: the control answers at once, the server confirms
-    qc.setQueryData<SettingsData>(['settings'], (d) => (d ? { ...d, permissions: { ...d.permissions, [id]: mode } } : d))
-    try {
-      const res = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ permissions: { [id]: mode } }),
-      })
-      const data = (await res.json()) as SettingsData & { error?: string }
-      if (!res.ok) throw new Error(data.error ?? 'Gagal menyimpan')
-      qc.setQueryData(['settings'], data)
-    } catch (e) {
-      toast('Izin tidak tersimpan', { description: e instanceof Error ? e.message : String(e) })
-      void qc.invalidateQueries({ queryKey: ['settings'] })
-    }
-  }
-
-  return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        padding: 10,
-        borderRadius: 10,
-        background: '#fff',
-        boxShadow: 'var(--shadow-surface)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', minWidth: 0 }}>
-        <span style={{ fontWeight: 500 }}>Izin agen</span>
-        <span className="muted" style={{ fontSize: 12, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {settings.data ? (restricted ? `${restricted} dibatasi` : 'Semua diizinkan') : '…'}
-        </span>
-        <button
-          type="button"
-          className="ghost"
-          aria-expanded={open}
-          aria-controls="rm-permissions"
-          style={{ marginLeft: 'auto', height: 24, padding: '0 8px', fontSize: 12 }}
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? 'Tutup' : 'Atur'}
-        </button>
-      </div>
-      {open && (
-        <div id="rm-permissions" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {caps.map((c) => (
-            <fieldset
-              key={c.id}
-              style={{ display: 'flex', flexDirection: 'column', gap: 4, margin: 0, padding: 0, border: 0, minWidth: 0 }}
-            >
-              <legend style={{ padding: 0, fontSize: 12 }}>{c.label}</legend>
-              <span className="muted" style={{ fontSize: 11.5, lineHeight: '15px' }}>
-                {c.hint}
-              </span>
-              <div className="rm-seg">
-                {c.modes.map((m) => (
-                  <button key={m} type="button" aria-pressed={perms[c.id] === m} data-mode={m} onClick={() => void set(c.id, m)}>
-                    {MODE_LABEL[m]}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          ))}
-          <span className="muted" style={{ fontSize: 11.5, lineHeight: '15px', textWrap: 'pretty' }}>
-            "Tanya" memunculkan kartu izin di papan. Tanpa jawaban lima menit, dianggap ditolak.
-          </span>
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** Set, replace or remove the Sectors API key. Saved on the server, checked against Sectors first. */
-function SectorsKeyForm({ info, onDone }: { info?: KeyInfo; onDone: () => void }) {
-  const qc = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const field = useRef<HTMLInputElement>(null)
-  // the user just pressed "Atur kunci", so the field they asked for gets focus
-  useEffect(() => {
-    if (open) field.current?.focus()
-  }, [open])
-
-  const save = async (sectorsApiKey: string | null) => {
-    setBusy(true)
-    setError(null)
-    try {
-      const res = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sectorsApiKey }),
-      })
-      const data = (await res.json()) as { error?: string }
-      if (!res.ok) throw new Error(data.error ?? 'Gagal menyimpan')
-      await qc.invalidateQueries({ queryKey: ['status'] })
-      toast(sectorsApiKey ? 'Kunci Sectors tersimpan · data langsung aktif' : 'Kunci Sectors dihapus')
-      setValue('')
-      setOpen(false)
-      onDone()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  if (!open)
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-        <span className="muted" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {info?.masked ? (
-            <>
-              Kunci <span className="mono">{info.masked}</span>
-              {info.origin === 'env' ? ' · dari env' : ''}
-            </>
-          ) : (
-            'Belum ada kunci API'
-          )}
-        </span>
-        <button
-          type="button"
-          className="ghost"
-          style={{ marginLeft: 'auto', height: 24, padding: '0 8px', fontSize: 12 }}
-          onClick={() => setOpen(true)}
-        >
-          {info?.masked ? 'Ganti' : 'Atur kunci'}
-        </button>
-      </div>
-    )
-
-  return (
-    <form
-      style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (value.trim()) void save(value.trim())
-      }}
-    >
-      <label htmlFor="sectors-key" style={{ fontSize: 12, color: 'var(--ink-2)' }}>
-        Kunci API Sectors (paket Insider)
-      </label>
-      <input
-        id="sectors-key"
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        ref={field}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        placeholder="Tempel kunci di sini"
-        className="mono"
-        style={{
-          height: 28,
-          padding: '0 8px',
-          border: 0,
-          borderRadius: 8,
-          fontSize: 12,
-          background: 'var(--surface)',
-          boxShadow: '0 0 0 1px rgba(0,0,0,0.12)',
-        }}
-      />
-      {error && (
-        <span role="alert" style={{ fontSize: 12, color: 'var(--down)', textWrap: 'pretty' }}>
-          {error}
-        </span>
-      )}
-      {info?.origin === 'env' && (
-        <span className="muted" style={{ fontSize: 11.5 }}>
-          Kunci yang disimpan di sini dipakai, bukan SECTORS_API_KEY.
-        </span>
-      )}
-      <div style={{ display: 'flex', gap: 6 }}>
-        <button type="submit" className="btn-primary" disabled={busy || !value.trim()}>
-          {busy ? <Spinner /> : null}
-          {busy ? 'Memeriksa…' : 'Simpan'}
-        </button>
-        <button type="button" className="ghost" disabled={busy} onClick={() => (setOpen(false), setError(null), setValue(''))}>
-          Batal
-        </button>
-        {info?.origin === 'web' && (
-          <button
-            type="button"
-            className="ghost"
-            disabled={busy}
-            style={{ marginLeft: 'auto', color: 'var(--down)' }}
-            onClick={() => void save(null)}
-          >
-            Hapus
-          </button>
-        )}
-      </div>
-    </form>
-  )
-}
 
 /** "baru", "5m", "2j", "3h": short relative time for the board list. */
 function ago(t: number): string {
@@ -302,8 +31,254 @@ function ago(t: number): string {
 
 const time = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })
 
+// ---- sidebar: drag its edge to resize, collapse it away; remembered per browser ----
+
+const SIDE_MIN = 200
+const SIDE_MAX = 440
+const SIDE_DEFAULT = 232
+type Side = { width: number; open: boolean }
+const SIDE_SERVER: Side = { width: SIDE_DEFAULT, open: true }
+let side: Side | null = null
+const sideListeners = new Set<() => void>()
+function readSide(): Side {
+  if (side) return side
+  try {
+    const raw = JSON.parse(localStorage.getItem('rumino:sidebar') ?? 'null') as Partial<Side> | null
+    side = {
+      width: Math.min(SIDE_MAX, Math.max(SIDE_MIN, Number(raw?.width) || SIDE_DEFAULT)),
+      open: raw?.open !== false,
+    }
+  } catch {
+    side = { ...SIDE_SERVER }
+  }
+  return side
+}
+function setSide(next: Partial<Side>, persist = true) {
+  side = { ...readSide(), ...next }
+  if (persist)
+    try {
+      localStorage.setItem('rumino:sidebar', JSON.stringify(side))
+    } catch {
+      // private window or blocked storage: it still works for this visit
+    }
+  for (const f of sideListeners) f()
+}
+function useSide() {
+  return useSyncExternalStore(
+    (f) => {
+      sideListeners.add(f)
+      return () => sideListeners.delete(f)
+    },
+    readSide,
+    () => SIDE_SERVER,
+  )
+}
+
+/** The sidebar's right edge: drag to resize (snap shut below the minimum), double-click to reset, arrows from the keyboard. */
+function SidebarEdge({ width }: { width: number }) {
+  const [dragging, setDragging] = useState(false)
+  return (
+    // a focusable, draggable window splitter (WAI-ARIA separator pattern); an <hr> cannot take focus or a value
+    <div
+      className="sidebar-edge"
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Ubah lebar sidebar"
+      aria-valuemin={SIDE_MIN}
+      aria-valuemax={SIDE_MAX}
+      aria-valuenow={width}
+      tabIndex={0}
+      data-dragging={dragging || undefined}
+      title="Seret untuk ubah lebar · klik dua kali untuk reset"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        const startX = e.clientX
+        const startW = width
+        setDragging(true)
+        document.body.dataset.resizing = 'col'
+        const move = (ev: PointerEvent) => {
+          const w = startW + ev.clientX - startX
+          // dragged well past the minimum: it folds away, like closing it
+          if (w < SIDE_MIN - 70) setSide({ open: false, width: startW }, false)
+          else setSide({ open: true, width: Math.min(SIDE_MAX, Math.max(SIDE_MIN, w)) }, false)
+        }
+        const up = () => {
+          setDragging(false)
+          delete document.body.dataset.resizing
+          window.removeEventListener('pointermove', move)
+          window.removeEventListener('pointerup', up)
+          setSide({})
+        }
+        window.addEventListener('pointermove', move)
+        window.addEventListener('pointerup', up)
+      }}
+      onDoubleClick={() => setSide({ width: SIDE_DEFAULT })}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 40 : 16
+        if (e.key === 'ArrowLeft') setSide({ width: Math.max(SIDE_MIN, width - step) })
+        else if (e.key === 'ArrowRight') setSide({ width: Math.min(SIDE_MAX, width + step) })
+        else return
+        e.preventDefault()
+      }}
+    />
+  )
+}
+
+/** "Tambah emiten": search IDX tickers by code or name, pick one to add it to the watchlist. */
+function WatchAdd() {
+  const all = useTickers()
+  const list = useWatchlist()
+  const [q, setQ] = useState('')
+  const [focused, setFocused] = useState(false)
+  const [index, setIndex] = useState(0)
+  const query = q.replace(/^\$/, '').trim()
+  const open = focused && query.length > 0
+  const items = open
+    ? searchTickers(
+        all.filter((t) => !list.includes(t.symbol)),
+        query,
+        6,
+      )
+    : []
+  const active = Math.min(index, Math.max(0, items.length - 1))
+  const add = (symbol: string) => {
+    if (watchlist.add(symbol)) {
+      setQ('')
+      setIndex(0)
+    } else
+      toast(list.includes(symbol.toUpperCase()) ? `$${symbol.toUpperCase()} sudah ada di watchlist` : 'Emiten tidak ditemukan', {
+        description: 'Cari dengan kode (BBCA) atau nama (Bank Central).',
+      })
+  }
+  return (
+    <form
+      className="watch-add"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (items[active]) add(items[active].symbol)
+        else if (query) add(query)
+      }}
+    >
+      <label htmlFor="rumino-watch" className="sr-only">
+        Cari emiten untuk watchlist
+      </label>
+      <input
+        id="rumino-watch"
+        className="watch-input"
+        value={q}
+        maxLength={40}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="+ Tambah emiten"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={open ? 'rumino-watch-list' : undefined}
+        aria-activedescendant={open && items[active] ? `rumino-watch-list-${items[active].symbol}` : undefined}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(e) => {
+          setQ(e.target.value)
+          setIndex(0)
+        }}
+        onKeyDown={(e) => {
+          if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
+            e.preventDefault()
+            setIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            setQ('')
+            e.currentTarget.blur()
+          }
+        }}
+      />
+      {open && (
+        <div className="watch-menu">
+          <TickerOptions
+            id="rumino-watch-list"
+            items={items}
+            active={active}
+            query={query}
+            onPick={(t) => add(t.symbol)}
+            onActive={setIndex}
+            empty={/^[A-Za-z]{4}$/.test(query) ? `Enter untuk menambah $${query.toUpperCase()}` : undefined}
+          />
+        </div>
+      )}
+    </form>
+  )
+}
+
+/** The board's name in the top bar: click to rename in place; Enter or leaving saves, Esc cancels. */
+function BoardTitle({ title, rename }: { title: string; rename: (t: string) => Promise<{ error?: string }> }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(title)
+  // shown until the server's own update arrives, so the new name never flickers back
+  const [pending, setPending] = useState<string | null>(null)
+  const shown = pending ?? title
+  if (pending !== null && pending === title) setPending(null)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (editing) input.current?.select()
+  }, [editing])
+  const save = () => {
+    setEditing(false)
+    const t = draft.replace(/\s+/g, ' ').trim()
+    if (!t || t === title) return
+    setPending(t)
+    void rename(t).then((r) => {
+      if (r.error) {
+        setPending(null)
+        toast.error(r.error)
+      }
+    })
+  }
+  if (editing)
+    return (
+      <input
+        ref={input}
+        className="board-title-input"
+        value={draft}
+        maxLength={80}
+        aria-label="Nama papan"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.key === 'Enter') save()
+          else if (e.key === 'Escape') setEditing(false)
+        }}
+        style={{ width: `${Math.min(48, Math.max(12, draft.length + 2))}ch` }}
+      />
+    )
+  return (
+    <h1 className="board-title">
+      <button
+        type="button"
+        onClick={() => {
+          setDraft(shown)
+          setEditing(true)
+        }}
+        title="Klik untuk ganti nama"
+      >
+        {shown}
+      </button>
+    </h1>
+  )
+}
+
+const SidebarIcon = (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+    <rect x="2" y="3" width="12" height="10" rx="2" />
+    <path d="M6 3 V13" />
+  </svg>
+)
+
 export function Shell({ boardId }: { boardId: string }) {
   const { state, store } = useBoard(boardId)
+  const sidebar = useSide()
   const [selected, setSelected] = useState<{ frames: string[]; notes: string[] }>({ frames: [], notes: [] })
   const [text, setText] = useState('')
   const [tool, setTool] = useState<'select' | 'hand' | 'note' | 'arrow'>('select')
@@ -323,7 +298,6 @@ export function Shell({ boardId }: { boardId: string }) {
       }),
     [],
   )
-  const [addTicker, setAddTicker] = useState('')
   const [pbIndex, setPbIndex] = useState(0)
   const boardsQ = useQuery({
     queryKey: ['boards'],
@@ -334,6 +308,32 @@ export function Shell({ boardId }: { boardId: string }) {
   // "/" at the start of the prompt opens the playbook menu, filtered by what follows
   const pbQuery = text.startsWith('/') ? text.slice(1).trim().toLowerCase() : null
   const pbMatches = pbQuery === null ? [] : PLAYBOOKS.filter((p) => `${p.name} ${p.hint}`.toLowerCase().includes(pbQuery))
+  // "$" opens a ticker search at the caret, filtered by the letters typed after it
+  const allTickers = useTickers()
+  const knownTickers = useMemo(() => new Set(allTickers.map((t) => t.symbol)), [allTickers])
+  const [caret, setCaret] = useState(0)
+  const [tkIndex, setTkIndex] = useState(0)
+  // Esc closes the menu for this one "$" (remembered by where it starts) until another is typed
+  const [tkClosed, setTkClosed] = useState<number | null>(null)
+  const tk = pbQuery === null ? tickerQueryAt(text, caret) : null
+  const tkOpen = tk !== null && tk.start !== tkClosed && allTickers.length > 0
+  const tkMatches = tkOpen ? searchTickers(allTickers, tk.query) : []
+  const tkActive = Math.min(tkIndex, Math.max(0, tkMatches.length - 1))
+  const mirror = useRef<HTMLDivElement>(null)
+  const pickTicker = (t: Ticker) => {
+    if (!tk) return
+    const before = text.slice(0, tk.start)
+    const after = text.slice(caret).replace(/^[A-Za-z]*/, '')
+    const insert = `$${t.symbol}${after.startsWith(' ') ? '' : ' '}`
+    const pos = before.length + insert.length
+    setText(before + insert + after)
+    setCaret(pos)
+    setTkIndex(0)
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.setSelectionRange(pos, pos)
+    })
+  }
   const usePlaybook = (p: Playbook, ticker = tickers[0] ?? 'KRYA') => {
     setText(fill(p, ticker))
     setPbIndex(0)
@@ -416,10 +416,13 @@ export function Shell({ boardId }: { boardId: string }) {
 
   // ---- the sent question lifts off the prompt toward the board
   const [launches, setLaunches] = useState<Array<{ id: number; text: string }>>([])
+  const [leaving, setLeaving] = useState<string | null>(null)
   const launchSeq = useRef(0)
   const send = (q = text) => {
     const question = q.trim()
     if (!question) return
+    // the board's first question: marked before asking, since the ask adds its card at once
+    if (empty) markGenesis()
     void store.ask(
       question,
       selected.notes.map((n) => `Catatan pengguna: ${n}`),
@@ -429,6 +432,11 @@ export function Shell({ boardId }: { boardId: string }) {
     )
     // the context was used: clear it so the next question starts fresh
     editor.current?.selectNone()
+    // ...and the welcome card dissolves while the question card arrives with ceremony
+    if (empty) {
+      setLeaving(question)
+      window.setTimeout(() => setLeaving(null), 460)
+    }
     const id = ++launchSeq.current
     setLaunches((l) => [...l, { id, text: question }])
     window.setTimeout(() => setLaunches((l) => l.filter((x) => x.id !== id)), 450)
@@ -444,7 +452,10 @@ export function Shell({ boardId }: { boardId: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const inField = e.target instanceof HTMLElement && e.target.closest('textarea,input,[contenteditable="true"]') !== null
-      if (e.key === '/' && !inField) {
+      if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault()
+        setSide({ open: !readSide().open })
+      } else if (e.key === '/' && !inField) {
         e.preventDefault()
         input.current?.focus()
       } else if (e.key === 'Escape' && !inField && activityOpen) {
@@ -470,7 +481,7 @@ export function Shell({ boardId }: { boardId: string }) {
   const brain = status.data?.brain
   return (
     <div className="shell">
-      <DetailLayer />
+      <DetailLayer boardId={boardId} />
       <Toaster
         position="top-center"
         offset={56}
@@ -478,14 +489,31 @@ export function Shell({ boardId }: { boardId: string }) {
           style: { fontFamily: 'var(--font)', fontSize: 13, borderRadius: 12, boxShadow: 'var(--shadow-float)', border: 0 },
         }}
       />
-      <aside className="sidebar" aria-label="Navigasi">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 4px 0 6px' }}>
+      <aside
+        className="sidebar"
+        id="rm-sidebar"
+        aria-label="Navigasi"
+        data-collapsed={!sidebar.open || undefined}
+        inert={!sidebar.open}
+        style={{ '--side-w': `${sidebar.width}px` } as React.CSSProperties}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2, height: 32, padding: '0 4px 0 6px' }}>
           {Icon.logo}
-          <span style={{ fontWeight: 600, fontSize: 14, letterSpacing: '-0.01em' }}>Rumino</span>
+          <span style={{ fontWeight: 600, fontSize: 14, letterSpacing: '-0.01em', marginLeft: 6 }}>Rumino</span>
           <button
             type="button"
             className="ghost icon-btn"
             style={{ marginLeft: 'auto' }}
+            onClick={() => setSide({ open: false })}
+            aria-label="Tutup sidebar"
+            aria-controls="rm-sidebar"
+            title="Tutup sidebar (Ctrl+\)"
+          >
+            {SidebarIcon}
+          </button>
+          <button
+            type="button"
+            className="ghost icon-btn"
             onClick={() => window.location.assign(`/papan/${crypto.randomUUID().slice(0, 8)}`)}
             aria-label="Papan baru"
           >
@@ -579,93 +607,41 @@ export function Shell({ boardId }: { boardId: string }) {
               </button>
             </div>
           ))}
-          <form
-            style={{ padding: '2px 4px' }}
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (watchlist.add(addTicker)) setAddTicker('')
-              else toast('Kode emiten tidak valid atau sudah ada', { description: 'Pakai 4 huruf, mis. BBCA.' })
-            }}
-          >
-            <label htmlFor="rumino-watch" className="sr-only">
-              Tambah emiten ke watchlist
-            </label>
-            <input
-              id="rumino-watch"
-              className="watch-input mono"
-              value={addTicker}
-              maxLength={5}
-              placeholder="+ Tambah emiten"
-              onChange={(e) => setAddTicker(e.target.value.toUpperCase())}
-            />
-          </form>
+          <WatchAdd />
         </section>
         <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <McpCard boardId={boardId} />
-          <PermissionsCard />
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-              padding: 10,
-              borderRadius: 10,
-              background: '#fff',
-              boxShadow: 'var(--shadow-surface)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {Icon.spark}
-              <span style={{ fontWeight: 500 }}>{brain?.label ?? '…'}</span>
-              {brain && (
-                <span
-                  style={{
-                    marginLeft: 'auto',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    fontSize: 12,
-                    color: brain.ready ? 'var(--up)' : 'var(--down)',
-                  }}
-                >
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'currentColor' }} />
-                  {brain.ready ? 'Terhubung' : 'Belum siap'}
-                </span>
-              )}
-            </div>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {brain?.detail}
-            </span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', fontSize: 12, color: 'var(--ink-2)' }}>
-                <span>Kredit Sectors</span>
-                <span className="num" style={{ marginLeft: 'auto', color: 'var(--ink)' }}>
-                  {status.data?.sectors === 'fixture' ? 'data fiktif' : `${price(state.credits.used)} / ${price(state.credits.limit)}`}
-                </span>
-              </div>
-              <div style={{ height: 4, borderRadius: 2, background: 'rgba(0,0,0,0.07)', overflow: 'hidden' }}>
-                <div
-                  style={{
-                    width: `${Math.min(100, (state.credits.used / state.credits.limit) * 100)}%`,
-                    height: 4,
-                    background: 'var(--ink)',
-                  }}
-                />
-              </div>
-              <SectorsKeyForm info={status.data?.sectorsKey} onDone={() => input.current?.focus()} />
-            </div>
-          </div>
+          <SettingsList
+            boardId={boardId}
+            brain={brain}
+            fixture={status.data?.sectors === 'fixture'}
+            credits={state.credits}
+            keyInfo={status.data?.sectorsKey}
+            onKeySaved={() => input.current?.focus()}
+          />
           <span className="muted" style={{ padding: '0 4px', fontSize: 11.5, lineHeight: '16px' }}>
             {status.data?.sectors === 'fixture' ? 'Data ilustrasi · ' : ''}Bukan rekomendasi investasi
           </span>
         </div>
+        <SidebarEdge width={sidebar.width} />
       </aside>
 
       <div className="main">
         <header className="topbar">
-          <h1 style={{ margin: 0, fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {state.title}
-          </h1>
+          {!sidebar.open && (
+            <button
+              type="button"
+              className="ghost icon-btn"
+              style={{ marginLeft: -6 }}
+              onClick={() => setSide({ open: true })}
+              aria-label="Buka sidebar"
+              aria-controls="rm-sidebar"
+              aria-expanded={false}
+              title="Buka sidebar (Ctrl+\)"
+            >
+              {SidebarIcon}
+            </button>
+          )}
+          <BoardTitle title={state.title} rename={store.rename} />
           {agents.length > 0 && (
             <button
               type="button"
@@ -825,9 +801,9 @@ export function Shell({ boardId }: { boardId: string }) {
             />
           </Suspense>
 
-          {empty && (
+          {(empty || leaving !== null) && (
             <div className="empty">
-              <div className="empty-card">
+              <div className="empty-card" data-leaving={leaving !== null || undefined} inert={leaving !== null}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.01em' }}>Tanya apa saja tentang saham IDX</span>
                   <span className="muted" style={{ textWrap: 'pretty' }}>
@@ -841,6 +817,7 @@ export function Shell({ boardId }: { boardId: string }) {
                       key={s}
                       type="button"
                       className="suggest rm-suggest"
+                      data-chosen={leaving === s || undefined}
                       style={{ '--d': `${120 + waveDelay(i, SUGGESTIONS.length, 180)}ms` } as React.CSSProperties}
                       onClick={() => send(s)}
                     >
@@ -949,21 +926,18 @@ export function Shell({ boardId }: { boardId: string }) {
                 max={state.replay.total}
                 value={state.replay.index}
                 onChange={(e) => store.seek(Number(e.target.value))}
-                style={{ flex: 1, accentColor: 'var(--accent)' }}
+                className="rm-range"
+                style={{ '--p': `${(state.replay.index / Math.max(1, state.replay.total)) * 100}%` } as React.CSSProperties}
               />
               <span className="num muted" style={{ fontSize: 12, minWidth: 64, textAlign: 'right' }}>
                 {state.replay.index}/{state.replay.total}
               </span>
-              <label className="parallel" title="Kecepatan">
-                <span className="sr-only">Kecepatan</span>
-                <select value={state.replay.speed} onChange={(e) => store.setSpeed(Number(e.target.value))}>
-                  {[1, 2, 4].map((n) => (
-                    <option key={n} value={n}>
-                      {n}×
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <Picker
+                label="Kecepatan putar ulang"
+                value={state.replay.speed}
+                onChange={(n) => store.setSpeed(n)}
+                options={[1, 2, 4].map((n) => ({ value: n, label: `${n}×` }))}
+              />
               <button type="button" className="btn" onClick={store.stopReplay}>
                 Kembali ke langsung
               </button>
@@ -1007,6 +981,19 @@ export function Shell({ boardId }: { boardId: string }) {
                     </span>
                   </button>
                 ))}
+              </div>
+            )}
+            {tkOpen && tk && (
+              <div className="pb-menu tk-menu">
+                <TickerOptions
+                  id="rumino-tk"
+                  items={tkMatches}
+                  active={tkActive}
+                  query={tk.query}
+                  onPick={pickTicker}
+                  onActive={setTkIndex}
+                  head={<span className="tk-head">{tk.query ? 'Emiten' : 'Emiten terbesar · ketik kode atau nama'}</span>}
+                />
               </div>
             )}
             {launches.map((l) => (
@@ -1053,105 +1040,125 @@ export function Shell({ boardId }: { boardId: string }) {
             <label htmlFor="rumino-ask" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
               Tanya di papan
             </label>
-            <textarea
-              id="rumino-ask"
-              ref={input}
-              rows={1}
-              value={text}
-              placeholder={
-                selectedFrames.length > 1
-                  ? `Tanya tentang ${selectedFrames.length} frame yang dipilih…`
-                  : hasContext
-                    ? 'Tanya tentang yang dipilih…'
-                    : 'Tanya, mis. "$KRYA ARB 4 hari, ada apa?" atau ketik / untuk playbook'
-              }
-              onChange={(e) => {
-                setText(e.target.value)
-                setPbIndex(0)
-              }}
-              onKeyDown={(e) => {
-                if (pbQuery !== null && pbMatches.length) {
-                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            <div className="prompt-field">
+              {/* under the field: the same text, with $TICKER mentions marked; the field's own text stays on top */}
+              <div ref={mirror} className="prompt-mirror" aria-hidden="true">
+                {markTickers(text, knownTickers)}
+              </div>
+              <textarea
+                id="rumino-ask"
+                ref={input}
+                rows={1}
+                value={text}
+                // a multi-line field that also drives the "$" ticker list
+                // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={tkOpen}
+                aria-controls={tkOpen ? 'rumino-tk' : undefined}
+                aria-activedescendant={tkOpen && tkMatches[tkActive] ? `rumino-tk-${tkMatches[tkActive].symbol}` : undefined}
+                onScroll={(e) => {
+                  if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
+                }}
+                onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+                placeholder={
+                  selectedFrames.length > 1
+                    ? `Tanya tentang ${selectedFrames.length} frame yang dipilih…`
+                    : hasContext
+                      ? 'Tanya tentang yang dipilih…'
+                      : 'Tanya, mis. "$KRYA ARB 4 hari, ada apa?" atau ketik / untuk playbook'
+                }
+                onChange={(e) => {
+                  setText(e.target.value)
+                  setCaret(e.target.selectionStart)
+                  setPbIndex(0)
+                  setTkIndex(0)
+                  // a new "$" (or a deleted one) brings the menu back
+                  const at = tickerQueryAt(e.target.value, e.target.selectionStart)
+                  if (!at || at.start !== tkClosed) setTkClosed(null)
+                }}
+                onKeyDown={(e) => {
+                  if (tkOpen && tk) {
+                    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && tkMatches.length) {
+                      e.preventDefault()
+                      setTkIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : tkMatches.length - 1)) % tkMatches.length)
+                      return
+                    }
+                    if ((e.key === 'Enter' || e.key === 'Tab') && tkMatches.length) {
+                      e.preventDefault()
+                      pickTicker(tkMatches[tkActive])
+                      return
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setTkClosed(tk.start)
+                      return
+                    }
+                  }
+                  if (pbQuery !== null && pbMatches.length) {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault()
+                      setPbIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : pbMatches.length - 1)) % pbMatches.length)
+                      return
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault()
+                      usePlaybook(pbMatches[Math.min(pbIndex, pbMatches.length - 1)])
+                      return
+                    }
+                  }
+                  if (e.key === 'Escape' && pbQuery !== null) {
                     e.preventDefault()
-                    setPbIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : pbMatches.length - 1)) % pbMatches.length)
+                    setText('')
                     return
                   }
-                  if (e.key === 'Enter' || e.key === 'Tab') {
+                  if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault()
-                    usePlaybook(pbMatches[Math.min(pbIndex, pbMatches.length - 1)])
-                    return
+                    send()
                   }
-                }
-                if (e.key === 'Escape' && pbQuery !== null) {
-                  e.preventDefault()
-                  setText('')
-                  return
-                }
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  send()
-                }
-              }}
-            />
+                }}
+              />
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <span className="ghost" style={{ cursor: 'default' }}>
                 {Icon.spark}
                 {brain?.label ?? 'Agen'}
               </span>
-              <label
-                className="parallel"
+              <Picker<'auto' | number>
+                label="Agen paralel"
                 title="Berapa agen boleh bekerja bersamaan. Bisa juga ditulis di pertanyaan, mis. “pakai 6 agen”."
-              >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 14 14"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M2 3.5 H12" />
-                  <path d="M2 7 H12" />
-                  <path d="M2 10.5 H12" />
-                </svg>
-                <span className="sr-only">Agen paralel</span>
-                <select
-                  value={String(parallel)}
-                  onChange={(e) => pickParallel(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}
-                >
-                  <option value="auto">Otomatis</option>
-                  {[1, 2, 4, 6, 8].map((n) => (
-                    <option key={n} value={n}>
-                      {n} agen
-                    </option>
-                  ))}
-                </select>
-                <svg
-                  width="9"
-                  height="9"
-                  viewBox="0 0 10 10"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M2.5 4 L5 6.5 L7.5 4" />
-                </svg>
-              </label>
+                value={parallel}
+                onChange={pickParallel}
+                options={[{ value: 'auto', label: 'Otomatis' }, ...[1, 2, 4, 6, 8].map((n) => ({ value: n, label: `${n} agen` }))]}
+                icon={
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 14 14"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M2 3.5 H12" />
+                    <path d="M2 7 H12" />
+                    <path d="M2 10.5 H12" />
+                  </svg>
+                }
+              />
               <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, marginLeft: 4 }}>
                 <span className="kbd">/</span>fokus
               </span>
               <button
                 type="submit"
-                className="btn-primary icon-btn"
+                className="send-btn"
                 aria-label="Kirim"
-                style={{ marginLeft: 'auto', width: 30 }}
+                title="Kirim (Enter)"
                 disabled={!text.trim()}
               >
-                {Icon.send}
+                <span className="send-arrow">{Icon.send}</span>
               </button>
             </div>
           </form>

@@ -43,6 +43,19 @@ export function useHot(board: string): number | null {
   return v && v.board === board ? v.n : null
 }
 
+// ---- genesis: the board's very first question gets its own arrival, once
+let genesis: { until: number; id: string | null } | null = null
+/** The first question was just sent from an empty board: the next question card to mount arrives with ceremony. */
+export function markGenesis() {
+  genesis = { until: Date.now() + 10_000, id: null }
+}
+/** Claimed by the first question card that mounts; asking again with the same id (StrictMode) still says yes. */
+export function takeGenesis(id: string): boolean {
+  if (!genesis || Date.now() > genesis.until) return false
+  if (genesis.id === null) genesis.id = id
+  return genesis.id === id
+}
+
 // ---- run finished: one sweep across the board
 const celebration = store(0)
 export function celebrate() {

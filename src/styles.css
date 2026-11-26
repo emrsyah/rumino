@@ -239,14 +239,73 @@ button {
   border-radius: 3px;
 }
 /* ---- shell ---- */
-.shell {
-  display: flex;
-  height: 100vh;
+/* the app is pinned to the window: the page itself never scrolls, so a focus or a zoomed browser
+   can never push the top bar out of view */
+html:has(.shell),
+html:has(.shell) body {
   overflow: hidden;
+  overscroll-behavior: none;
+}
+.shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  overflow: clip;
+}
+
+/* the board's name: plain text that turns into a field on click */
+.board-title {
+  margin: 0;
+  min-width: 72px;
+  flex: 0 1 auto;
+  font-size: 13px;
+  font-weight: 500;
+}
+.board-title button {
+  max-width: 100%;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+  transition: background-color 150ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .board-title button:hover {
+    background: rgb(0 0 0 / 0.04);
+  }
+}
+.board-title button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.board-title-input {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--canvas);
+  font: 500 13px var(--font);
+  color: var(--ink);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .sidebar {
-  flex: 0 0 232px;
-  width: 232px;
+  --side-w: 232px;
+  position: relative;
+  flex: 0 0 var(--side-w);
+  width: var(--side-w);
   min-width: 0; /* a long board title must not widen the sidebar (layout jump) */
   display: flex;
   flex-direction: column;
@@ -254,6 +313,67 @@ button {
   padding: 10px 10px 12px;
   background: var(--sidebar);
   border-right: 1px solid var(--hair);
+  transition:
+    flex-basis 260ms var(--ease-out),
+    width 260ms var(--ease-out),
+    padding 260ms var(--ease-out),
+    opacity 180ms ease;
+}
+/* collapsed: folds to nothing; its contents keep their width so nothing reflows while it closes */
+.sidebar[data-collapsed] {
+  flex-basis: 0;
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right-width: 0;
+  opacity: 0;
+  overflow: hidden;
+}
+.sidebar[data-collapsed] > * {
+  min-width: calc(var(--side-w) - 20px);
+}
+/* while dragging its edge the width follows the pointer exactly */
+body[data-resizing] .sidebar {
+  transition: none;
+}
+body[data-resizing] {
+  cursor: col-resize;
+  user-select: none;
+}
+.sidebar-edge {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sidebar-edge::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.sidebar-edge:hover::after,
+.sidebar-edge[data-dragging]::after,
+.sidebar-edge:focus-visible::after {
+  opacity: 1;
+  transition-delay: 80ms;
+}
+.sidebar-edge:focus-visible {
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
 }
 .main {
   flex: 1 1 auto;
@@ -541,6 +661,46 @@ button {
   background: var(--down);
 }
 
+/* ---- AI analysis: the agent's interpretation, set apart from the data it reads ---- */
+/* a well sunk into the frame (one step down, no border), an identity badge in the accent tint,
+   the numbers and the note in the frame's own inks */
+.rm-ai {
+  padding: 10px 12px 9px;
+  border-radius: 8px;
+  background: var(--sidebar);
+}
+.rm-ai-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 2px;
+}
+.rm-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px 0 6px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent-ink);
+  background: var(--accent-tint);
+  box-shadow:
+    0 0 0 1px rgb(0 84 165 / 0.14),
+    0 1px 2px 0 rgb(0 84 165 / 0.16);
+}
+.rm-ai-badge svg {
+  opacity: 0.85;
+}
+.rm-ai .rm-finding:hover {
+  background: rgb(0 0 0 / 0.035);
+}
+.rm-ai-foot {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
 /* ---- the detail layer: a peek on hover, a panel on click, a tooltip while scrubbing ---- */
 .rm-detail {
   position: fixed;
@@ -549,9 +709,13 @@ button {
   display: flex;
   flex-direction: column;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--surface);
-  box-shadow: var(--shadow-float);
+  /* an overlay's edge is its ring; a crisp 1px drop and one short drop, no wide blur */
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.08),
+    0 1px 2px 0 rgb(0 0 0 / 0.12),
+    0 6px 8px -4px rgb(0 0 0 / 0.1);
   font-size: 12.5px;
   line-height: 18px;
   color: var(--ink);
@@ -561,6 +725,10 @@ button {
 .rm-detail.is-open {
   pointer-events: auto;
   padding: 14px;
+}
+.rm-detail.is-peek {
+  pointer-events: auto;
+  cursor: pointer;
 }
 @keyframes rm-detail-in {
   from {
@@ -642,6 +810,104 @@ button {
 }
 .rm-detail-link:hover {
   background: #dcedff;
+}
+/* acting on an item: a well to ask in (the one black action sends), small pills for the rest */
+.rm-detail-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px -14px -14px;
+  padding: 10px 14px 12px;
+  border-top: 0.5px solid rgb(0 0 0 / 0.12);
+}
+.rm-detail-ask {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border-radius: 8px;
+  background: var(--canvas);
+  transition: background-color 150ms var(--ease-out);
+}
+.rm-detail-ask:focus-within {
+  background: #eeeeec;
+}
+.rm-detail-ask input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+.rm-detail-ask input::placeholder {
+  color: var(--ink-3);
+}
+.rm-detail-ask:has(input:focus-visible) {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.rm-detail-send {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--surface);
+  background: var(--ink);
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.12);
+  cursor: pointer;
+  transition:
+    transform 150ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+.rm-detail-send:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.rm-detail-send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.rm-detail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rm-detail-chip {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-2);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.08),
+    0 1px 2px 0 rgb(0 0 0 / 0.12);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .rm-detail-chip:hover {
+    color: var(--ink);
+  }
+}
+.rm-detail-chip:active {
+  transform: scale(0.97);
+}
+.rm-detail-chip:focus-visible,
+.rm-detail-send:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .rm-thumb {
   width: 100%;
@@ -744,7 +1010,9 @@ button {
   font-size: 12px;
   line-height: 17px;
   pointer-events: none;
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 1px 2px 0 rgb(0 0 0 / 0.2),
+    0 4px 8px -4px rgb(0 0 0 / 0.2);
 }
 .rm-tip-title {
   font-weight: 600;
@@ -1105,8 +1373,15 @@ button {
   border-bottom-right-radius: 12px;
 }
 
-/* parallel-agents selector in the prompt: a native select dressed as a ghost button */
+/* small choice menus (agents in parallel, replay speed): a ghost trigger and a white overlay */
+.picker {
+  position: relative;
+  display: inline-flex;
+}
 .parallel {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1120,19 +1395,507 @@ button {
   cursor: pointer;
   transition: background-color 120ms ease;
 }
-.parallel select {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  color: inherit;
-  padding: 0;
-  cursor: pointer;
-  outline: none;
-}
-.parallel:focus-within {
+.parallel:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.parallel[aria-expanded='true'] {
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--ink);
+}
+.picker-chevron {
+  transition: transform 150ms var(--ease-out);
+}
+.parallel[aria-expanded='true'] .picker-chevron {
+  transform: rotate(180deg);
+}
+.picker-menu {
+  position: absolute;
+  left: 0;
+  z-index: 60;
+  min-width: max(100%, 128px);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.08),
+    0 1px 2px 0 rgb(0 0 0 / 0.12),
+    0 4px 8px -4px rgb(0 0 0 / 0.1);
+  outline: none;
+  animation: picker-in 150ms var(--ease-out);
+}
+.picker-menu[data-placement='up'] {
+  bottom: calc(100% + 6px);
+  transform-origin: left bottom;
+}
+.picker-menu[data-placement='down'] {
+  top: calc(100% + 6px);
+  transform-origin: left top;
+}
+@keyframes picker-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+.picker-option {
+  height: 30px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+  outline: none;
+  transition: background-color 150ms var(--ease-out);
+}
+.picker-option:focus {
+  background: rgb(0 0 0 / 0.04);
+}
+.picker-option[aria-selected='true'] {
+  color: var(--ink);
+  background: rgb(0 0 0 / 0.07);
+}
+.picker-option:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .picker-menu {
+    animation-name: picker-fade;
+  }
+  .picker-chevron {
+    transition: none;
+  }
+}
+@keyframes picker-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---- send: asleep in the field while there is nothing to send, wakes into the one black action ---- */
+.send-btn {
+  flex: none;
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 1px var(--surface),
+    0 0 0 1.5px var(--ink),
+    0 1px 2px 0 rgb(0 0 0 / 0.24),
+    0 3px 4px -2px rgb(0 0 0 / 0.16);
+  transition-property: background-color, color, box-shadow, transform;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
+.send-arrow {
+  display: grid;
+  transition: transform 220ms var(--ease-out);
+}
+/* nothing to send: sunk into the field, the arrow resting low */
+.send-btn:disabled {
+  cursor: default;
+  background: rgb(0 0 0 / 0.06);
+  color: var(--ink-4);
+  box-shadow: none;
+}
+.send-btn:disabled .send-arrow {
+  transform: translateY(2px);
+}
+@media (hover: hover) and (pointer: fine) {
+  .send-btn:not(:disabled):hover {
+    background: #2a2a2e;
+  }
+  .send-btn:not(:disabled):hover .send-arrow {
+    transform: translateY(-1.5px);
+  }
+}
+.send-btn:not(:disabled):active {
+  transform: scale(0.92);
+  box-shadow:
+    0 0 0 1px var(--surface),
+    0 0 0 1.5px var(--ink),
+    0 1px 1px 0 rgb(0 0 0 / 0.2);
+}
+.send-btn:not(:disabled):active .send-arrow {
+  transform: translateY(-3px);
+  transition-duration: 120ms;
+}
+.send-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .send-btn,
+  .send-arrow {
+    transition-property: background-color, color, box-shadow;
+  }
+}
+
+/* ---- sidebar settings: one raised list of rows, each opening a popover beside the sidebar ---- */
+.set-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.07),
+    0 1px 2px 0 rgb(0 0 0 / 0.08);
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out);
+}
+.set-row + .set-row {
+  margin-top: 1px;
+}
+.set-row[data-state='open'] {
+  background: rgb(0 0 0 / 0.06);
+}
+.set-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .set-row:hover {
+    background: rgb(0 0 0 / 0.04);
+  }
+}
+.set-icon {
+  display: flex;
+  flex: none;
+  color: var(--ink-3);
+}
+.set-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.set-value {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.set-chevron {
+  display: flex;
+  flex: none;
+  color: var(--ink-4);
+  transition: transform 150ms var(--ease-out);
+}
+.set-row[data-state='open'] .set-chevron {
+  color: var(--ink-2);
+}
+.set-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--down);
+}
+.set-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.set-status[data-ready] {
+  color: var(--up);
+}
+
+.set-pop {
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.08),
+    0 1px 2px 0 rgb(0 0 0 / 0.12),
+    0 4px 8px -4px rgb(0 0 0 / 0.1);
+  outline: none;
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: set-pop-in 150ms var(--ease-out);
+}
+.set-pop[data-state='closed'] {
+  animation: set-pop-out 100ms var(--ease-out) forwards;
+}
+@keyframes set-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes set-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .set-pop,
+  .set-pop[data-state='closed'] {
+    animation-name: picker-fade;
+  }
+  .set-pop[data-state='closed'] {
+    animation-direction: reverse;
+  }
+}
+.set-pop-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-pop-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.set-pop-desc {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.set-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.set-meta {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+.set-foot {
+  padding-top: 10px;
+  border-top: 0.5px solid rgb(0 0 0 / 0.1);
+}
+.set-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.set-actions .set-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.set-kv .set-status {
+  font-size: 12px;
+}
+.set-code {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.04);
+  color: var(--ink);
+  font: 400 12px/18px var(--mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.set-copy {
+  flex: none;
+}
+.set-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.set-field legend {
+  padding: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.set-field .rm-seg {
+  margin-top: 4px;
+}
+.set-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-figure-num {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.set-figure-of {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+.set-meter {
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 0.07);
+  overflow: hidden;
+}
+.set-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+}
+.set-divider {
+  height: 0.5px;
+  background: rgb(0 0 0 / 0.1);
+}
+.set-figure + .set-divider {
+  margin-top: 2px;
+}
+.set-key {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.set-key-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.set-key-label {
+  font-size: 13px;
+  color: var(--ink);
+}
+.set-input {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.05);
+  color: var(--ink);
+  font-size: 12.5px;
+  outline: none;
+  transition: background-color 150ms var(--ease-out);
+}
+.set-input:focus {
+  background: rgb(0 0 0 / 0.07);
+}
+.set-input:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.set-input[aria-invalid='true'] {
+  box-shadow: 0 0 0 1px var(--down);
+}
+.set-error {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--down);
+}
+.set-danger {
+  color: var(--down);
+  padding: 0 6px;
+}
+
+/* replay position: a quiet track filled up to the thumb, a white tactile thumb */
+.rm-range {
+  flex: 1;
+  height: 16px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.rm-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--ink) var(--p, 0%), rgb(0 0 0 / 0.1) var(--p, 0%));
+}
+.rm-range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 0.1);
+}
+.rm-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.rm-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.12),
+    0 1px 2px 0 rgb(0 0 0 / 0.2);
+  transition: transform 150ms var(--ease-out);
+}
+.rm-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.12),
+    0 1px 2px 0 rgb(0 0 0 / 0.2);
+}
+.rm-range:active::-webkit-slider-thumb {
+  transform: scale(0.92);
+}
+.rm-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 @media (hover: hover) and (pointer: fine) {
   .parallel:hover {
@@ -1197,6 +1960,134 @@ button {
 .watch-input:focus-visible {
   background: #fff;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1);
+}
+
+/* ---- ticker search: "$" in the prompt, "Tambah emiten" in the watchlist ---- */
+.tk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tk-head {
+  padding: 4px 10px 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.tk-empty {
+  padding: 6px 10px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.tk-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink-2);
+  transition: background-color 150ms var(--ease-out);
+}
+.tk-option[aria-selected='true'] {
+  background: rgb(0 0 0 / 0.05);
+  color: var(--ink);
+}
+.tk-symbol {
+  flex-shrink: 0;
+  width: 44px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.tk-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tk-option b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.tk-name b {
+  background: var(--accent-tint);
+  border-radius: 2px;
+}
+
+/* $TICKER mentions in the prompt: the textarea's text sits on a mirror that marks them */
+.prompt-field {
+  position: relative;
+}
+.prompt-mirror {
+  position: absolute;
+  inset: 0;
+  padding: 8px 8px 10px;
+  font: 400 14px/1.4 var(--font);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  overflow: hidden;
+  color: var(--ink);
+  pointer-events: none;
+}
+/* the mirror draws the text (so a mention can take its own colour); the textarea keeps the caret,
+   the selection and the input, with its own glyphs made invisible on top */
+.prompt-field textarea {
+  position: relative;
+  overflow-wrap: break-word;
+  color: transparent;
+  caret-color: var(--ink);
+  background: transparent;
+}
+.prompt-field textarea::placeholder {
+  color: var(--ink-3);
+}
+.prompt-field textarea::selection {
+  background: rgb(0 107 205 / 0.18);
+}
+/* a ticker reads as a token: accent text on its tint, padded by a ring so no glyph moves */
+.tk-mention {
+  color: var(--accent-ink);
+  background: var(--accent-tint);
+  border-radius: 4px;
+  box-shadow:
+    0 0 0 2px var(--accent-tint),
+    0 0 0 2.5px rgb(0 84 165 / 0.14);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+/* a code that is not a listed ticker: plain ink, a dotted underline asking to check it */
+.tk-mention:not([data-known]) {
+  color: var(--ink);
+  background: none;
+  box-shadow: none;
+  text-decoration: underline dotted var(--ink-4);
+  text-underline-offset: 3px;
+}
+
+/* the watchlist search opens under its field, inside the sidebar */
+.watch-add {
+  position: relative;
+  padding: 2px 4px;
+}
+.watch-menu {
+  position: absolute;
+  left: 4px;
+  right: -40px;
+  top: calc(100% + 4px);
+  z-index: 20;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.08),
+    0 1px 2px 0 rgb(0 0 0 / 0.12),
+    0 4px 8px -4px rgb(0 0 0 / 0.1);
+}
+.watch-menu .tk-option {
+  min-height: 30px;
+  font-size: 12.5px;
 }
 
 /* ---- prompt: playbook menu (opened by typing "/": keyboard-triggered, so no animation) ---- */

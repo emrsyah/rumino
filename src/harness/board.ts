@@ -499,6 +499,20 @@ export class Board {
     return next
   }
 
+  /**
+   * The client measured a frame's content taller than the estimate: grow it to fit (never shrink,
+   * never touch a frame the user sized) and re-pack its question so nothing below overlaps.
+   */
+  fitFrame(id: string, h: number): boolean {
+    const f = this.frames.get(id)
+    if (!f || f.userSized || f.kind) return false
+    const next = Math.round(Math.min(1400, h))
+    if (next <= f.h + 2) return false
+    this.updateFrame(id, { h: next })
+    if (!f.pinned) this.layoutRun(f.runId)
+    return true
+  }
+
   removeFrame(id: string) {
     const runId = this.frames.get(id)?.runId
     this.frames.delete(id)

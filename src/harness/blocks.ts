@@ -221,7 +221,11 @@ export function blockHeight(b: Block, w: number): number {
       // templates usually resolve shorter than they are written
       return textHeight(b.text.replace(/\{dr_[^}]+\}/g, '0000000'), w)
     case 'findings':
-      return b.items.reduce((h, it) => h + textHeight(it.replace(/\{dr_[^}]+\}/g, '0000000'), w - 24) + 6, 0) + (b.interpretation ? 22 : 0)
+      // as AI analysis: a bordered panel (padding, a badge row, a footnote) and a narrower text column
+      return (
+        b.items.reduce((h, it) => h + textHeight(it.replace(/\{dr_[^}]+\}/g, '0000000'), w - (b.interpretation ? 48 : 24)) + 6, 0) +
+        (b.interpretation ? 76 : 0)
+      )
     case 'kpi':
       return Math.ceil(b.items.length / 2) * 52
     case 'table':
@@ -229,7 +233,8 @@ export function blockHeight(b: Block, w: number): number {
     case 'bar-list':
       return (b.title ? 22 : 0) + b.limit * 22
     case 'news-list':
-      return b.limit * 52
+      // a row: two title lines and a meta line beside a 52px thumbnail, 4px padding each side, 8px apart
+      return b.limit * 68
     case 'overlay':
       // mirrors Overlay.tsx: price header 34, chart 202 (pins + price + axis), pane 82, list 8 + 26 per event
       return 236 + (b.pane ? 82 : 0) + (b.events ? 8 + b.events.limit * 26 : 0)

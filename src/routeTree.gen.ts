@@ -14,13 +14,16 @@ import { Route as McpRouteImport } from './routes/mcp'
 import { Route as ApiBoardsRouteImport } from './routes/api/boards'
 import { Route as ApiSettingsRouteImport } from './routes/api/settings'
 import { Route as ApiStatusRouteImport } from './routes/api/status'
+import { Route as ApiTickersRouteImport } from './routes/api/tickers'
 import { Route as LaporanBoardIdRouteImport } from './routes/laporan.$boardId'
 import { Route as PapanBoardIdRouteImport } from './routes/papan.$boardId'
 import { Route as ApiBoardsBoardIdAnswerRouteImport } from './routes/api/boards/$boardId/answer'
 import { Route as ApiBoardsBoardIdAskRouteImport } from './routes/api/boards/$boardId/ask'
+import { Route as ApiBoardsBoardIdFitRouteImport } from './routes/api/boards/$boardId/fit'
 import { Route as ApiBoardsBoardIdForkRouteImport } from './routes/api/boards/$boardId/fork'
 import { Route as ApiBoardsBoardIdFramesRouteImport } from './routes/api/boards/$boardId/frames'
 import { Route as ApiBoardsBoardIdHistoryRouteImport } from './routes/api/boards/$boardId/history'
+import { Route as ApiBoardsBoardIdRenameRouteImport } from './routes/api/boards/$boardId/rename'
 import { Route as ApiBoardsBoardIdSnapshotRouteImport } from './routes/api/boards/$boardId/snapshot'
 import { Route as ApiBoardsBoardIdStopRouteImport } from './routes/api/boards/$boardId/stop'
 import { Route as ApiBoardsBoardIdStreamRouteImport } from './routes/api/boards/$boardId/stream'
@@ -52,6 +55,11 @@ const ApiStatusRoute = ApiStatusRouteImport.update({
   path: '/api/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTickersRoute = ApiTickersRouteImport.update({
+  id: '/api/tickers',
+  path: '/api/tickers',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LaporanBoardIdRoute = LaporanBoardIdRouteImport.update({
   id: '/laporan/$boardId',
   path: '/laporan/$boardId',
@@ -72,6 +80,11 @@ const ApiBoardsBoardIdAskRoute = ApiBoardsBoardIdAskRouteImport.update({
   path: '/$boardId/ask',
   getParentRoute: () => ApiBoardsRoute,
 } as any)
+const ApiBoardsBoardIdFitRoute = ApiBoardsBoardIdFitRouteImport.update({
+  id: '/$boardId/fit',
+  path: '/$boardId/fit',
+  getParentRoute: () => ApiBoardsRoute,
+} as any)
 const ApiBoardsBoardIdForkRoute = ApiBoardsBoardIdForkRouteImport.update({
   id: '/$boardId/fork',
   path: '/$boardId/fork',
@@ -85,6 +98,11 @@ const ApiBoardsBoardIdFramesRoute = ApiBoardsBoardIdFramesRouteImport.update({
 const ApiBoardsBoardIdHistoryRoute = ApiBoardsBoardIdHistoryRouteImport.update({
   id: '/$boardId/history',
   path: '/$boardId/history',
+  getParentRoute: () => ApiBoardsRoute,
+} as any)
+const ApiBoardsBoardIdRenameRoute = ApiBoardsBoardIdRenameRouteImport.update({
+  id: '/$boardId/rename',
+  path: '/$boardId/rename',
   getParentRoute: () => ApiBoardsRoute,
 } as any)
 const ApiBoardsBoardIdSnapshotRoute =
@@ -121,13 +139,16 @@ export interface FileRoutesByFullPath {
   '/api/boards': typeof ApiBoardsRouteWithChildren
   '/api/settings': typeof ApiSettingsRoute
   '/api/status': typeof ApiStatusRoute
+  '/api/tickers': typeof ApiTickersRoute
   '/laporan/$boardId': typeof LaporanBoardIdRoute
   '/papan/$boardId': typeof PapanBoardIdRoute
   '/api/boards/$boardId/answer': typeof ApiBoardsBoardIdAnswerRoute
   '/api/boards/$boardId/ask': typeof ApiBoardsBoardIdAskRoute
+  '/api/boards/$boardId/fit': typeof ApiBoardsBoardIdFitRoute
   '/api/boards/$boardId/fork': typeof ApiBoardsBoardIdForkRoute
   '/api/boards/$boardId/frames': typeof ApiBoardsBoardIdFramesRoute
   '/api/boards/$boardId/history': typeof ApiBoardsBoardIdHistoryRoute
+  '/api/boards/$boardId/rename': typeof ApiBoardsBoardIdRenameRoute
   '/api/boards/$boardId/snapshot': typeof ApiBoardsBoardIdSnapshotRoute
   '/api/boards/$boardId/stop': typeof ApiBoardsBoardIdStopRoute
   '/api/boards/$boardId/stream': typeof ApiBoardsBoardIdStreamRoute
@@ -140,13 +161,16 @@ export interface FileRoutesByTo {
   '/api/boards': typeof ApiBoardsRouteWithChildren
   '/api/settings': typeof ApiSettingsRoute
   '/api/status': typeof ApiStatusRoute
+  '/api/tickers': typeof ApiTickersRoute
   '/laporan/$boardId': typeof LaporanBoardIdRoute
   '/papan/$boardId': typeof PapanBoardIdRoute
   '/api/boards/$boardId/answer': typeof ApiBoardsBoardIdAnswerRoute
   '/api/boards/$boardId/ask': typeof ApiBoardsBoardIdAskRoute
+  '/api/boards/$boardId/fit': typeof ApiBoardsBoardIdFitRoute
   '/api/boards/$boardId/fork': typeof ApiBoardsBoardIdForkRoute
   '/api/boards/$boardId/frames': typeof ApiBoardsBoardIdFramesRoute
   '/api/boards/$boardId/history': typeof ApiBoardsBoardIdHistoryRoute
+  '/api/boards/$boardId/rename': typeof ApiBoardsBoardIdRenameRoute
   '/api/boards/$boardId/snapshot': typeof ApiBoardsBoardIdSnapshotRoute
   '/api/boards/$boardId/stop': typeof ApiBoardsBoardIdStopRoute
   '/api/boards/$boardId/stream': typeof ApiBoardsBoardIdStreamRoute
@@ -160,13 +184,16 @@ export interface FileRoutesById {
   '/api/boards': typeof ApiBoardsRouteWithChildren
   '/api/settings': typeof ApiSettingsRoute
   '/api/status': typeof ApiStatusRoute
+  '/api/tickers': typeof ApiTickersRoute
   '/laporan/$boardId': typeof LaporanBoardIdRoute
   '/papan/$boardId': typeof PapanBoardIdRoute
   '/api/boards/$boardId/answer': typeof ApiBoardsBoardIdAnswerRoute
   '/api/boards/$boardId/ask': typeof ApiBoardsBoardIdAskRoute
+  '/api/boards/$boardId/fit': typeof ApiBoardsBoardIdFitRoute
   '/api/boards/$boardId/fork': typeof ApiBoardsBoardIdForkRoute
   '/api/boards/$boardId/frames': typeof ApiBoardsBoardIdFramesRoute
   '/api/boards/$boardId/history': typeof ApiBoardsBoardIdHistoryRoute
+  '/api/boards/$boardId/rename': typeof ApiBoardsBoardIdRenameRoute
   '/api/boards/$boardId/snapshot': typeof ApiBoardsBoardIdSnapshotRoute
   '/api/boards/$boardId/stop': typeof ApiBoardsBoardIdStopRoute
   '/api/boards/$boardId/stream': typeof ApiBoardsBoardIdStreamRoute
@@ -181,13 +208,16 @@ export interface FileRouteTypes {
     | '/api/boards'
     | '/api/settings'
     | '/api/status'
+    | '/api/tickers'
     | '/laporan/$boardId'
     | '/papan/$boardId'
     | '/api/boards/$boardId/answer'
     | '/api/boards/$boardId/ask'
+    | '/api/boards/$boardId/fit'
     | '/api/boards/$boardId/fork'
     | '/api/boards/$boardId/frames'
     | '/api/boards/$boardId/history'
+    | '/api/boards/$boardId/rename'
     | '/api/boards/$boardId/snapshot'
     | '/api/boards/$boardId/stop'
     | '/api/boards/$boardId/stream'
@@ -200,13 +230,16 @@ export interface FileRouteTypes {
     | '/api/boards'
     | '/api/settings'
     | '/api/status'
+    | '/api/tickers'
     | '/laporan/$boardId'
     | '/papan/$boardId'
     | '/api/boards/$boardId/answer'
     | '/api/boards/$boardId/ask'
+    | '/api/boards/$boardId/fit'
     | '/api/boards/$boardId/fork'
     | '/api/boards/$boardId/frames'
     | '/api/boards/$boardId/history'
+    | '/api/boards/$boardId/rename'
     | '/api/boards/$boardId/snapshot'
     | '/api/boards/$boardId/stop'
     | '/api/boards/$boardId/stream'
@@ -219,13 +252,16 @@ export interface FileRouteTypes {
     | '/api/boards'
     | '/api/settings'
     | '/api/status'
+    | '/api/tickers'
     | '/laporan/$boardId'
     | '/papan/$boardId'
     | '/api/boards/$boardId/answer'
     | '/api/boards/$boardId/ask'
+    | '/api/boards/$boardId/fit'
     | '/api/boards/$boardId/fork'
     | '/api/boards/$boardId/frames'
     | '/api/boards/$boardId/history'
+    | '/api/boards/$boardId/rename'
     | '/api/boards/$boardId/snapshot'
     | '/api/boards/$boardId/stop'
     | '/api/boards/$boardId/stream'
@@ -239,6 +275,7 @@ export interface RootRouteChildren {
   ApiBoardsRoute: typeof ApiBoardsRouteWithChildren
   ApiSettingsRoute: typeof ApiSettingsRoute
   ApiStatusRoute: typeof ApiStatusRoute
+  ApiTickersRoute: typeof ApiTickersRoute
   LaporanBoardIdRoute: typeof LaporanBoardIdRoute
   PapanBoardIdRoute: typeof PapanBoardIdRoute
 }
@@ -280,6 +317,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiStatusRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/tickers': {
+      id: '/api/tickers'
+      path: '/api/tickers'
+      fullPath: '/api/tickers'
+      preLoaderRoute: typeof ApiTickersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/laporan/$boardId': {
       id: '/laporan/$boardId'
       path: '/laporan/$boardId'
@@ -308,6 +352,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiBoardsBoardIdAskRouteImport
       parentRoute: typeof ApiBoardsRoute
     }
+    '/api/boards/$boardId/fit': {
+      id: '/api/boards/$boardId/fit'
+      path: '/$boardId/fit'
+      fullPath: '/api/boards/$boardId/fit'
+      preLoaderRoute: typeof ApiBoardsBoardIdFitRouteImport
+      parentRoute: typeof ApiBoardsRoute
+    }
     '/api/boards/$boardId/fork': {
       id: '/api/boards/$boardId/fork'
       path: '/$boardId/fork'
@@ -327,6 +378,13 @@ declare module '@tanstack/react-router' {
       path: '/$boardId/history'
       fullPath: '/api/boards/$boardId/history'
       preLoaderRoute: typeof ApiBoardsBoardIdHistoryRouteImport
+      parentRoute: typeof ApiBoardsRoute
+    }
+    '/api/boards/$boardId/rename': {
+      id: '/api/boards/$boardId/rename'
+      path: '/$boardId/rename'
+      fullPath: '/api/boards/$boardId/rename'
+      preLoaderRoute: typeof ApiBoardsBoardIdRenameRouteImport
       parentRoute: typeof ApiBoardsRoute
     }
     '/api/boards/$boardId/snapshot': {
@@ -370,9 +428,11 @@ declare module '@tanstack/react-router' {
 interface ApiBoardsRouteChildren {
   ApiBoardsBoardIdAnswerRoute: typeof ApiBoardsBoardIdAnswerRoute
   ApiBoardsBoardIdAskRoute: typeof ApiBoardsBoardIdAskRoute
+  ApiBoardsBoardIdFitRoute: typeof ApiBoardsBoardIdFitRoute
   ApiBoardsBoardIdForkRoute: typeof ApiBoardsBoardIdForkRoute
   ApiBoardsBoardIdFramesRoute: typeof ApiBoardsBoardIdFramesRoute
   ApiBoardsBoardIdHistoryRoute: typeof ApiBoardsBoardIdHistoryRoute
+  ApiBoardsBoardIdRenameRoute: typeof ApiBoardsBoardIdRenameRoute
   ApiBoardsBoardIdSnapshotRoute: typeof ApiBoardsBoardIdSnapshotRoute
   ApiBoardsBoardIdStopRoute: typeof ApiBoardsBoardIdStopRoute
   ApiBoardsBoardIdStreamRoute: typeof ApiBoardsBoardIdStreamRoute
@@ -383,9 +443,11 @@ interface ApiBoardsRouteChildren {
 const ApiBoardsRouteChildren: ApiBoardsRouteChildren = {
   ApiBoardsBoardIdAnswerRoute: ApiBoardsBoardIdAnswerRoute,
   ApiBoardsBoardIdAskRoute: ApiBoardsBoardIdAskRoute,
+  ApiBoardsBoardIdFitRoute: ApiBoardsBoardIdFitRoute,
   ApiBoardsBoardIdForkRoute: ApiBoardsBoardIdForkRoute,
   ApiBoardsBoardIdFramesRoute: ApiBoardsBoardIdFramesRoute,
   ApiBoardsBoardIdHistoryRoute: ApiBoardsBoardIdHistoryRoute,
+  ApiBoardsBoardIdRenameRoute: ApiBoardsBoardIdRenameRoute,
   ApiBoardsBoardIdSnapshotRoute: ApiBoardsBoardIdSnapshotRoute,
   ApiBoardsBoardIdStopRoute: ApiBoardsBoardIdStopRoute,
   ApiBoardsBoardIdStreamRoute: ApiBoardsBoardIdStreamRoute,
@@ -403,6 +465,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBoardsRoute: ApiBoardsRouteWithChildren,
   ApiSettingsRoute: ApiSettingsRoute,
   ApiStatusRoute: ApiStatusRoute,
+  ApiTickersRoute: ApiTickersRoute,
   LaporanBoardIdRoute: LaporanBoardIdRoute,
   PapanBoardIdRoute: PapanBoardIdRoute,
 }

@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Row } from '#/harness/data/sources'
 import { longDate, num, pct, price, rupiah, share } from '#/lib/format'
+import { useBoard } from '../store'
 
 // One floating layer for the whole board: a hover peek, a chart tooltip, or an opened detail panel,
 // for a news item or any data row (a table row, a bar, a column, a day on a chart).
@@ -41,9 +42,22 @@ export interface RecordItem {
 
 type Item = { news: NewsItem } | { record: RecordItem }
 
+/**
+ * What the panel points at on the board: an element (a row, a pin), or a point inside one (a day on
+ * a chart, as fractions of its box). Read every frame, so the panel moves with the board.
+ */
+type Anchor = { el: Element; fx?: number; fy?: number }
+
+const anchorRect = (a: Anchor): DOMRect | undefined => {
+  if (!a.el.isConnected) return undefined
+  const r = a.el.getBoundingClientRect()
+  return a.fx === undefined || a.fy === undefined ? r : new DOMRect(r.left + a.fx * r.width, r.top + a.fy * r.height, 0, 0)
+}
+
+/** `frame`: the board frame the item lives in, so asking about it builds on that frame */
 type Layer =
-  | { kind: 'peek'; rect: DOMRect; item: Item }
-  | { kind: 'open'; rect: DOMRect; item: Item }
+  | { kind: 'peek'; rect: DOMRect; item: Item; frame?: string; anchor?: Anchor }
+  | { kind: 'open'; rect: DOMRect; item: Item; frame?: string; anchor?: Anchor }
   | { kind: 'tip'; x: number; y: number; title: string; lines: TipLine[]; items?: NewsItem[] }
   | null
 
@@ -99,7 +113,13 @@ export function sentiment(tags: string[]): 'up' | 'down' | 'flat' | undefined {
 /** "net_foreign_inflow" → "Net foreign inflow"; "overview.market_cap" → "Market cap". */
 export function fieldLabel(key: string): string {
   const last = key.split('.').at(-1) ?? key
-  const s = last.replaceAll('_', ' ').trim()
+  const s = last
+    .replaceAll('_', ' ')
+    .replace(/\bidr\b/i, '(Rp)')
+    .replace(/\bchg\b/i, 'change')
+    .replace(/\bnum\b/i, 'count')
+    .replace(/\bmcap\b/i, 'market cap')
+    .trim()
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
@@ -111,9 +131,14 @@ export function fieldValue(key: string, v: Row[keyof Row]): string {
   const k = key.toLowerCase().split('.').at(-1) ?? ''
   if (/(^|_)(year)$/.test(k)) return String(v)
   if (/(^|_)(open|high|low|close|price|last_close_price|eps)$/.test(k)) return price(v)
-  if (/change|return|growth/.test(k) && Math.abs(v) < 5) return pct(v)
+  if (/change|chg|return|growth/.test(k) && Math.abs(v) < 5) return pct(v)
   if (/(pct|percent|percentage|yield|ratio|share$|share_)/.test(k) && Math.abs(v) <= 1.5) return share(v)
-  if (/(idr|value|cap|revenue|earnings|income|assets|equity|cash|amount|inflow|outflow|net|pnl|dividend)/.test(k) && Math.abs(v) >= 1e5)
+  if (
+    /(idr|value|cap|revenue|earnings|income|assets|equity|cash|amount|inflow|outflow|net|pnl|dividend|expense|liabilit|debt|cost|profit|sales|loan|deposit)/.test(
+      k,
+    ) &&
+    Math.abs(v) >= 1e5
+  )
     return rupiah(v)
   return num(v)
 }
@@ -125,7 +150,7 @@ export function rowLines(r: Row, skip: string[] = []): TipLine[] {
     .slice(0, 40)
     .map(([k, v]) => {
       const value = fieldValue(k, v)
-      const tone = typeof v === 'number' && /change|net|inflow|return|growth/.test(k) ? (v >= 0 ? 'up' : 'down') : undefined
+      const tone = typeof v === 'number' && /change|chg|net|inflow|return|growth/.test(k) ? (v >= 0 ? 'up' : 'down') : undefined
       return { label: fieldLabel(k), value, tone }
     })
 }
@@ -134,6 +159,62 @@ export function rowLines(r: Row, skip: string[] = []): TipLine[] {
 
 let hoverTimer = 0
 let leaveTimer = 0
+let tipOwner: Element | null = null
+
+// ---- the safe triangle -------------------------------------------------------------------------
+// Moving from a row to its peek crosses other rows. While the pointer heads for the peek (inside the
+// triangle from where it is to the peek's near edge), the peek stays and the rows it crosses do not
+// take over, unless the pointer rests on one. Arriving on the peek keeps it; leaving the triangle
+// hands over to whatever is under the pointer.
+
+type Pt = { x: number; y: number }
+/** where the pointer is while travelling to the peek; null when not travelling */
+let apex: Pt | null = null
+/** a row crossed on the way, shown if the pointer rests on it or leaves the triangle there */
+let pending: (() => void) | null = null
+
+const panel = () => document.querySelector<HTMLElement>('.rm-detail')?.getBoundingClientRect()
+const within = (r: DOMRect, p: Pt) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom
+const side = (p: Pt, a: Pt, b: Pt) => (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y)
+
+function inTriangle(p: Pt) {
+  const r = panel()
+  if (!apex || !r) return false
+  // the peek's near edge, a little taller so a slightly loose aim still counts
+  const edge = r.left >= apex.x ? r.left : r.right
+  const b = { x: edge, y: r.top - 16 }
+  const c = { x: edge, y: r.bottom + 16 }
+  const d1 = side(p, apex, b)
+  const d2 = side(p, b, c)
+  const d3 = side(p, c, apex)
+  return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
+}
+
+function stopTravel() {
+  apex = null
+  pending = null
+}
+
+/** Window pointermove while a peek shows: arrived, still on the way, or gone elsewhere. */
+function onTravel(e: PointerEvent) {
+  if (!apex) return
+  const p = { x: e.clientX, y: e.clientY }
+  const r = panel()
+  if (r && within(r, p)) return stopTravel()
+  if (inTriangle(p)) {
+    // the triangle narrows as the pointer advances, so drifting away leaves it quickly
+    apex = p
+    return
+  }
+  const next = pending
+  stopTravel()
+  window.clearTimeout(hoverTimer)
+  if (next) next()
+  else set(null)
+}
+
+/** The frame an element sits in on the board. */
+export const frameOf = (el: Element) => el.closest('[data-frame]')?.getAttribute('data-frame') ?? undefined
 
 function handlers(item: Item, name: string) {
   return {
@@ -142,13 +223,31 @@ function handlers(item: Item, name: string) {
       window.clearTimeout(leaveTimer)
       window.clearTimeout(hoverTimer)
       if (layer?.kind === 'open') return
-      const rect = e.currentTarget.getBoundingClientRect()
+      const el = e.currentTarget
+      const rect = el.getBoundingClientRect()
+      const frame = frameOf(el)
+      const show = () => set({ kind: 'peek', rect, item, frame, anchor: { el } })
+      if (layer?.kind === 'peek' && apex && inTriangle({ x: e.clientX, y: e.clientY })) {
+        // crossed on the way to the open peek: only take over if the pointer rests here
+        pending = show
+        hoverTimer = window.setTimeout(() => {
+          stopTravel()
+          show()
+        }, 380)
+        return
+      }
+      stopTravel()
       // already peeking: follow instantly; the first peek waits a beat so sweeping across a list does not flicker
-      hoverTimer = window.setTimeout(() => set({ kind: 'peek', rect, item }), layer?.kind === 'peek' ? 0 : 260)
+      hoverTimer = window.setTimeout(show, layer?.kind === 'peek' ? 0 : 260)
     },
-    onPointerLeave: () => {
+    onPointerLeave: (e: React.PointerEvent<Element>) => {
       window.clearTimeout(hoverTimer)
-      leaveTimer = window.setTimeout(() => layer?.kind === 'peek' && set(null), 120)
+      if (layer?.kind !== 'peek') return
+      if (e.pointerType === 'mouse' && !apex) {
+        apex = { x: e.clientX, y: e.clientY }
+        if (inTriangle(apex)) return
+      }
+      if (!apex) leaveTimer = window.setTimeout(() => layer?.kind === 'peek' && set(null), 120)
     },
     // the canvas would start a drag or selection on pointerdown; here a click opens the item
     onPointerDown: (e: React.PointerEvent<Element>) => e.stopPropagation(),
@@ -156,12 +255,14 @@ function handlers(item: Item, name: string) {
       // a pin inside a scrubbable chart opens itself, not the day under it
       e.stopPropagation()
       window.clearTimeout(hoverTimer)
-      set({ kind: 'open', rect: e.currentTarget.getBoundingClientRect(), item })
+      const el = e.currentTarget
+      set({ kind: 'open', rect: el.getBoundingClientRect(), item, frame: frameOf(el), anchor: { el } })
     },
     onKeyDown: (e: React.KeyboardEvent<Element>) => {
       if (e.key !== 'Enter' && e.key !== ' ') return
       e.preventDefault()
-      set({ kind: 'open', rect: e.currentTarget.getBoundingClientRect(), item })
+      const el = e.currentTarget
+      set({ kind: 'open', rect: el.getBoundingClientRect(), item, frame: frameOf(el), anchor: { el } })
     },
     role: 'button' as const,
     tabIndex: 0,
@@ -181,12 +282,19 @@ export function recordHandlers(rec: RecordItem) {
 }
 
 /** Open a data row's detail at a screen point (charts: clicking a day or a bar). */
-export function openRecord(rec: RecordItem, x: number, y: number) {
-  set({ kind: 'open', rect: new DOMRect(x, y, 0, 0), item: { record: rec } })
+export function openRecord(rec: RecordItem, x: number, y: number, frame?: string, el?: Element) {
+  const r = el?.getBoundingClientRect()
+  const anchor = el && r && r.width && r.height ? { el, fx: (x - r.left) / r.width, fy: (y - r.top) / r.height } : undefined
+  set({ kind: 'open', rect: new DOMRect(x, y, 0, 0), item: { record: rec }, frame, anchor })
 }
 
 /** A chart's hover tooltip at a screen point (null hides it). Never replaces an open panel. */
-export function showTip(tip: { x: number; y: number; title: string; lines: TipLine[]; items?: NewsItem[] } | null) {
+export function showTip(
+  tip: { x: number; y: number; title: string; lines: TipLine[]; items?: NewsItem[] } | null,
+  /** the element the tip belongs to: the pointer anywhere else hides it, even if no leave event came */
+  owner?: Element,
+) {
+  tipOwner = tip ? (owner ?? null) : null
   if (layer?.kind === 'open' || (layer?.kind === 'peek' && tip)) return
   if (!tip && layer?.kind !== 'tip') return
   set(tip ? { kind: 'tip', ...tip } : null)
@@ -198,29 +306,91 @@ export function closeDetail() {
 
 // ---- the layer ---------------------------------------------------------------------------------
 
+/** Where the panel's item is right now: its anchor read every frame, so zooming or panning carries the panel along. */
+function useLiveRect(l: Layer): DOMRect | undefined {
+  const anchor = l && l.kind !== 'tip' ? l.anchor : undefined
+  const [live, setLive] = useState<{ anchor: Anchor; rect: DOMRect } | null>(null)
+  useEffect(() => {
+    if (!anchor) return
+    let raf = 0
+    let last = ''
+    const tick = () => {
+      const r = anchorRect(anchor)
+      if (r) {
+        const key = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`
+        if (key !== last) {
+          last = key
+          setLive({ anchor, rect: r })
+        }
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [anchor])
+  if (!l || l.kind === 'tip') return undefined
+  return live && live.anchor === anchor ? live.rect : l.rect
+}
+
 /** Mounted once, outside the canvas. */
-export function DetailLayer() {
+export function DetailLayer({ boardId }: { boardId: string }) {
   const l = useSyncExternalStore(
     subscribe,
     () => layer,
     () => null,
   )
   const ref = useRef<HTMLDivElement>(null)
+  const liveRect = useLiveRect(l)
+  const peeking = l?.kind === 'peek'
+  const tipping = l?.kind === 'tip'
+  useEffect(() => {
+    if (!tipping) return
+    // a pointer that jumped (or a press) outside the tip's owner hides it
+    const check = (e: PointerEvent) => {
+      if (tipOwner && e.target instanceof Node && tipOwner.contains(e.target)) return
+      tipOwner = null
+      set(null)
+    }
+    window.addEventListener('pointermove', check, true)
+    window.addEventListener('pointerdown', check, true)
+    return () => {
+      window.removeEventListener('pointermove', check, true)
+      window.removeEventListener('pointerdown', check, true)
+    }
+  }, [tipping])
+  useEffect(() => {
+    if (!peeking) return
+    window.addEventListener('pointermove', onTravel)
+    // the board moved under the peek: the row it describes is somewhere else now
+    const away = () => set(null)
+    window.addEventListener('wheel', away, { passive: true })
+    return () => {
+      window.removeEventListener('pointermove', onTravel)
+      window.removeEventListener('wheel', away)
+      stopTravel()
+    }
+  }, [peeking])
   useEffect(() => {
     if (!l || l.kind !== 'open') return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && set(null)
-    const outside = (e: Event) => {
-      if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return
-      set(null)
+    // An open panel is something the user is reading: zooming or dragging the board to see more
+    // keeps it. Only a plain click outside (pressed and released without moving) closes it.
+    let down: { x: number; y: number } | null = null
+    const inside = (e: Event) => Boolean(ref.current && e.target instanceof Node && ref.current.contains(e.target))
+    const press = (e: PointerEvent) => {
+      down = inside(e) ? null : { x: e.clientX, y: e.clientY }
+    }
+    const release = (e: PointerEvent) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5 && !inside(e)) set(null)
+      down = null
     }
     window.addEventListener('keydown', onKey)
-    window.addEventListener('pointerdown', outside, true)
-    // panning or zooming the board moves the item away from its panel
-    window.addEventListener('wheel', outside, { capture: true, passive: true })
+    window.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointerup', release, true)
     return () => {
       window.removeEventListener('keydown', onKey)
-      window.removeEventListener('pointerdown', outside, true)
-      window.removeEventListener('wheel', outside, true)
+      window.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointerup', release, true)
     }
   }, [l])
   if (!l) return null
@@ -229,10 +399,105 @@ export function DetailLayer() {
   const news = 'news' in l.item ? l.item.news : undefined
   const record = 'record' in l.item ? l.item.record : undefined
   return (
-    <Placed rect={l.rect} width={open ? (news ? 440 : 360) : news ? 320 : 280} refEl={ref} interactive={open}>
+    <Placed
+      rect={liveRect ?? l.rect}
+      width={open ? (news ? 440 : 360) : news ? 320 : 280}
+      refEl={ref}
+      interactive={open}
+      // the peek can be reached: resting on it keeps it, clicking it opens the full detail
+      peek={open ? undefined : () => set({ kind: 'open', rect: l.rect, item: l.item, frame: l.frame, anchor: l.anchor })}
+    >
       {news && (open ? <NewsDetail item={news} /> : <NewsPeek item={news} />)}
       {record && <RecordView rec={record} open={open} />}
+      {open && <Actions boardId={boardId} item={l.item} frame={l.frame} />}
     </Placed>
+  )
+}
+
+// ---- acting on an item, as on a frame: ask about it, research its ticker, copy it ----------------
+
+/** The item in words: the context a question about it carries to the agents. */
+function describe(item: Item): string {
+  if ('news' in item) {
+    const n = item.news
+    return `Berita "${n.title}"${n.date ? ` (${n.date}${n.host ? `, ${n.host}` : ''})` : ''}`
+  }
+  const r = item.record
+  const nums = [...(r.key ?? []), ...r.lines.slice(0, 8)].map((l) => `${l.label} ${l.value}`).join(', ')
+  return `Baris "${r.title}"${r.subtitle ? ` dari "${r.subtitle}"` : ''}: ${nums}`
+}
+
+/** The ticker an item is about, when it is about one. */
+function tickerOf(item: Item): string | undefined {
+  const four = (s?: string) => (s && /^[A-Z]{4}$/.test(s.trim()) ? s.trim() : undefined)
+  if ('news' in item) return four(item.news.symbols?.split(/[,\s]+/)[0]?.replace(/\.JK$/i, ''))
+  const r = item.record
+  return four(r.title) ?? four(r.lines.find((l) => /^symbol$/i.test(l.label))?.value)
+}
+
+function asText(item: Item): string {
+  if ('news' in item) return [item.news.title, item.news.url].filter(Boolean).join('\n')
+  const r = item.record
+  return [r.title, ...[...(r.key ?? []), ...r.lines].map((l) => `${l.label}: ${l.value}`)].join('\n')
+}
+
+function Actions({ boardId, item, frame }: { boardId: string; item: Item; frame?: string }) {
+  const { store } = useBoard(boardId)
+  const [q, setQ] = useState('')
+  const [copied, setCopied] = useState<'ok' | 'fail' | null>(null)
+  const ticker = tickerOf(item)
+  const ask = (question: string) => {
+    if (!question.trim()) return
+    // a follow-up of the frame the item lives in: linked to it, with the item as context
+    void store.ask(question.trim(), [describe(item)], frame, 'auto', frame ? [frame] : [])
+    set(null)
+  }
+  const quick =
+    'news' in item
+      ? ['Apa dampak berita ini ke harganya?', ticker && `Berita lain soal ${ticker} bulan ini?`]
+      : [ticker && `Ringkas kondisi ${ticker}`, ticker ? `Bandingkan ${ticker} dengan rata-rata grupnya` : 'Kenapa angka ini menonjol?']
+  return (
+    <div className="rm-detail-actions">
+      <form
+        className="rm-detail-ask"
+        onSubmit={(e) => {
+          e.preventDefault()
+          ask(q)
+        }}
+      >
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={ticker ? `Tanya soal ${ticker}…` : 'Tanya soal ini…'}
+          aria-label="Tanya agen tentang item ini"
+        />
+        <button type="submit" className="rm-detail-send" disabled={!q.trim()} aria-label="Kirim pertanyaan">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+            <path d="M6 10 V2.5 M2.5 6 L6 2.5 L9.5 6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </form>
+      <div className="rm-detail-chips">
+        {quick.filter(Boolean).map((s) => (
+          <button key={s as string} type="button" className="rm-detail-chip" onClick={() => ask(s as string)}>
+            {s}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="rm-detail-chip"
+          style={{ marginLeft: 'auto' }}
+          onClick={() => {
+            // the tick shows on the click; it only reverts if the clipboard refuses
+            setCopied('ok')
+            navigator.clipboard.writeText(asText(item)).catch(() => setCopied('fail'))
+            window.setTimeout(() => setCopied(null), 1400)
+          }}
+        >
+          {copied === 'ok' ? 'Tersalin' : copied === 'fail' ? 'Gagal menyalin' : 'Salin'}
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -243,12 +508,14 @@ function Placed({
   children,
   refEl,
   interactive,
+  peek,
 }: {
   rect: DOMRect
   width: number
   children: ReactNode
   refEl: React.RefObject<HTMLDivElement | null>
   interactive: boolean
+  peek?: () => void
 }) {
   const [h, setH] = useState(0)
   useLayoutEffect(() => {
@@ -260,11 +527,23 @@ function Placed({
   const left = right ? rect.right + 10 : Math.max(8, rect.left - 10 - width)
   const top = Math.min(Math.max(8, rect.top - 8), Math.max(8, vh - h - 8))
   return (
+    // a dialog when open, a tooltip when peeking; clicking a peek is a mouse shortcut (Enter on the row opens it from the keyboard)
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       ref={refEl}
-      className={`rm-detail${interactive ? ' is-open' : ''}`}
+      className={`rm-detail${interactive ? ' is-open' : ' is-peek'}`}
       role={interactive ? 'dialog' : 'tooltip'}
       aria-label={interactive ? 'Detail' : undefined}
+      onPointerEnter={
+        peek &&
+        (() => {
+          window.clearTimeout(leaveTimer)
+          window.clearTimeout(hoverTimer)
+          stopTravel()
+        })
+      }
+      onPointerLeave={peek && (() => (leaveTimer = window.setTimeout(() => layer?.kind === 'peek' && set(null), 160)))}
+      onClick={peek}
       style={{ left, top, width, maxHeight: vh - 16, transformOrigin: right ? 'left top' : 'right top' }}
     >
       {children}

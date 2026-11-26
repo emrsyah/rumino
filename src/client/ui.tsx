@@ -1,4 +1,149 @@
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import type { Agent } from '#/harness/board'
+
+/**
+ * A small choice menu in our style, in place of a native select: a ghost trigger, a white overlay
+ * with a crisp ring, the chosen option in strong ink (no tick). Keyboard: arrows, Home/End, Enter,
+ * Escape; a click outside closes it. Opens upward by default (it lives in bottom bars).
+ */
+export function Picker<T extends string | number>({
+  value,
+  options,
+  onChange,
+  label,
+  icon,
+  title,
+  placement = 'up',
+}: {
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (v: T) => void
+  /** for screen readers: what this picks */
+  label: string
+  icon?: ReactNode
+  title?: string
+  placement?: 'up' | 'down'
+}) {
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  const chosen = options.find((o) => o.value === value)
+
+  useEffect(() => {
+    if (!open) return
+    list.current?.querySelectorAll<HTMLElement>('[role="option"]')[active]?.focus()
+  }, [open, active])
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: PointerEvent) => {
+      if (root.current && e.target instanceof Node && !root.current.contains(e.target)) setOpen(false)
+    }
+    window.addEventListener('pointerdown', outside, true)
+    return () => window.removeEventListener('pointerdown', outside, true)
+  }, [open])
+
+  const show = () => {
+    setActive(
+      Math.max(
+        0,
+        options.findIndex((o) => o.value === value),
+      ),
+    )
+    setOpen(true)
+  }
+  const pick = (v: T) => {
+    onChange(v)
+    setOpen(false)
+    trigger.current?.focus()
+  }
+
+  return (
+    <div ref={root} className="picker">
+      <button
+        ref={trigger}
+        type="button"
+        className="parallel"
+        title={title}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={`${label}: ${chosen?.label ?? ''}`}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            show()
+          }
+        }}
+      >
+        {icon}
+        <span>{chosen?.label}</span>
+        <svg
+          className="picker-chevron"
+          width="9"
+          height="9"
+          viewBox="0 0 10 10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <path d="M2.5 4 L5 6.5 L7.5 4" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          ref={list}
+          id={id}
+          // a custom listbox on purpose: a native select's menu cannot be styled
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+          role="listbox"
+          aria-label={label}
+          className="picker-menu"
+          data-placement={placement}
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            const last = options.length - 1
+            if (e.key === 'ArrowDown') setActive((i) => (i >= last ? 0 : i + 1))
+            else if (e.key === 'ArrowUp') setActive((i) => (i <= 0 ? last : i - 1))
+            else if (e.key === 'Home') setActive(0)
+            else if (e.key === 'End') setActive(last)
+            else if (e.key === 'Escape' || e.key === 'Tab') {
+              setOpen(false)
+              if (e.key === 'Escape') trigger.current?.focus()
+              return
+            } else return
+            e.preventDefault()
+          }}
+        >
+          {options.map((o, i) => (
+            <div
+              key={String(o.value)}
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+              role="option"
+              aria-selected={o.value === value}
+              tabIndex={i === active ? 0 : -1}
+              className="picker-option"
+              onPointerMove={() => i !== active && setActive(i)}
+              onClick={() => pick(o.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return
+                e.preventDefault()
+                pick(o.value)
+              }}
+            >
+              {o.label}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 // Agent identity colours: the dataviz reference categorical palette, validated against the
 // canvas (#F4F4F3). Light hues sit below 3:1, so a colour never appears without its name/code.

@@ -1,4 +1,4 @@
-import { type CSSProperties, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   type Editor,
   HTMLContainer,
@@ -16,7 +16,8 @@ import {
 } from 'tldraw'
 import type { Agent, Arrow, Frame } from '#/harness/board'
 import { BlockView, useDataRef } from './blocks'
-import { setPromptDraft, setSpotlight, useCelebrating, useFirstTime, useSpotlight } from './fx'
+import { showTip } from './blocks/Detail'
+import { setPromptDraft, setSpotlight, takeGenesis, useCelebrating, useFirstTime, useSpotlight, waveDelay } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
 import { AgentTag, Check, StatusText, agentLook } from './ui'
 import { FrameMenu } from './FrameMenu'
@@ -155,6 +156,27 @@ function Provenance({ boardId, frame, onClose }: { boardId: string; frame: Frame
   )
 }
 
+/** The first question writing itself in: each word comes into focus a beat after the one before. */
+function Words({ text }: { text: string }) {
+  // split keeps the spaces at odd indexes, so word k sits at index 2k
+  const parts = text.split(/(\s+)/)
+  const n = Math.ceil(parts.length / 2)
+  return (
+    <>
+      {parts.map((w, i) =>
+        i % 2 === 1 || !w ? (
+          w
+        ) : (
+          // oxlint-disable-next-line react/no-array-index-key -- a fixed text, split once; words can repeat
+          <span key={i} className="rm-word" style={{ '--w': `${260 + waveDelay(i / 2, n, 520)}ms` } as CSSProperties}>
+            {w}
+          </span>
+        ),
+      )}
+    </>
+  )
+}
+
 /**
  * A question someone asked: a dark "your message" card, unlike the white data frames it produces.
  * It shows who answers it and how far they are, and for a follow-up, the frames it was asked from.
@@ -167,6 +189,7 @@ function PromptCard({
   lifting,
   dim,
   spotlit,
+  genesis = false,
 }: {
   boardId: string
   frame: Frame
@@ -174,6 +197,7 @@ function PromptCard({
   lifting: boolean
   dim: boolean
   spotlit: boolean
+  genesis?: boolean
 }) {
   const editor = useEditor()
   const planner = useAgent(boardId, frame.askedBy)
@@ -244,7 +268,7 @@ function PromptCard({
         )}
       </div>
       <p className="prompt-text" title={frame.title}>
-        {frame.title}
+        {genesis ? <Words text={frame.title} /> : frame.title}
       </p>
       {frame.askedFrom && frame.askedFrom.length > 0 && (
         <div className="prompt-from">
@@ -275,16 +299,72 @@ function PromptCard({
   )
 }
 
+/**
+ * Frame sizes are estimated on the server before anything renders. When the real content (wrapped
+ * text, thumbnails, late data) turns out taller, report the height it needs so the frame grows and
+ * its question re-packs, instead of clipping rows that cannot be scrolled to.
+ */
+function useFitContent(body: React.RefObject<HTMLDivElement | null>, store: ReturnType<typeof boardStore>, frame?: Frame) {
+  const id = frame?.id
+  const h = frame?.h
+  const skip = !frame || frame.userSized || Boolean(frame.kind) || Boolean(frame.ghost) || frame.blocks.length === 0
+  useEffect(() => {
+    const el = body.current
+    if (!el || skip || !id || h === undefined) return
+    let timer = 0
+    let asked = h
+    const check = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        const over = el.scrollHeight - el.clientHeight
+        // ask once per height: the frame's new size comes back through the board stream
+        if (over > 2 && h + over > asked) {
+          asked = h + over + 6
+          void store.fit(id, asked)
+        }
+      }, 200)
+    }
+    const ro = new ResizeObserver(check)
+    const watch = () => {
+      ro.disconnect()
+      ro.observe(el)
+      for (const c of el.children) ro.observe(c)
+    }
+    watch()
+    // blocks arriving, or images loading inside them, change the content's height
+    const mo = new MutationObserver(() => {
+      watch()
+      check()
+    })
+    mo.observe(el, { childList: true, subtree: true })
+    const loaded = () => check()
+    el.addEventListener('load', loaded, true)
+    check()
+    return () => {
+      ro.disconnect()
+      mo.disconnect()
+      el.removeEventListener('load', loaded, true)
+      window.clearTimeout(timer)
+    }
+  }, [body, store, id, h, skip])
+}
+
 function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; frameId: string; selected: boolean; lifting: boolean }) {
   const frame = useFrame(boardId, frameId)
   const store = boardStore(boardId)
   const agent = useAgent(boardId, frame?.agentId)
   // one entrance per frame, never replayed when tldraw remounts an off-screen shape
   const first = useFirstTime(`frame:${frameId}`)
+  // the board's first question arrives with its own entrance (decided once, at mount)
+  // (the frame can arrive a render after the shape; takeGenesis answers the same for the same id)
+  const isPrompt = frame?.kind === 'prompt'
+  const genesis = useMemo(() => first && isPrompt && takeGenesis(frameId), [first, isPrompt, frameId])
   const celebrating = useCelebrating()
   const [showSource, setShowSource] = useState(false)
   const spot = useSpotlight(boardId)
   const reader = useReader(boardId, frameId)
+  const body = useRef<HTMLDivElement>(null)
+  useFitContent(body, store, frame)
   if (!frame) return null
   // evidence spotlight: the hovered finding's frame and every frame holding its source data step forward
   const isSpot = Boolean(
@@ -294,7 +374,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
   const dim = Boolean(spot && !isSpot)
   // summoned: a frame created by a live agent unfolds from where its cursor lands; anything else fades in
   const summoned = first && agent && (agent.status === 'running' || agent.status === 'queued') && !frame.kind
-  const enter = first ? (summoned ? ' rm-unfold' : ' rm-enter') : ''
+  const enter = genesis ? ' rm-genesis' : first ? (summoned ? ' rm-unfold' : ' rm-enter') : ''
   if (frame.ghost) {
     return (
       <button
@@ -330,6 +410,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
         lifting={lifting}
         dim={dim}
         spotlit={isSpot && spot?.from !== frame.id}
+        genesis={genesis}
       />
     )
   }
@@ -339,6 +420,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
   return (
     <div
       className={`frame${enter}${selected ? ' is-selected' : ''}`}
+      data-frame={frame.id}
       data-lifting={lifting}
       data-celebrate={celebrating}
       data-working={working}
@@ -367,7 +449,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
         <span style={{ marginLeft: 'auto' }}>{agent && <StatusText agent={agent} />}</span>
         {!working && <FrameMenu boardId={boardId} frame={frame} onSources={() => setShowSource(true)} />}
       </div>
-      <div className="frame-body">
+      <div className="frame-body" ref={body}>
         {frame.blocks.length === 0 &&
           !q &&
           (working || !agent || agent.status === 'waiting' ? (
@@ -539,7 +621,7 @@ function OnCanvas() {
   return (
     <>
       <Regions frames={state.frames} boxes={boxes} />
-      <Links arrows={state.arrows} boxes={boxes} focus={fromPrompt ? spot?.from : undefined} />
+      <Links arrows={state.arrows} boxes={boxes} focus={fromPrompt ? spot?.from : undefined} frames={state.frames} boardId={state.id} />
       {spot && <Beams from={spot.from} to={targets} boxes={boxes} />}
     </>
   )
@@ -797,20 +879,23 @@ function ArrowPath({
   start,
   labelAt,
   focus,
+  onHover,
 }: {
   a: Arrow
   d: string
   start: { x: number; y: number }
   labelAt: { x: number; y: number }
-  /** a question card is hovered: true for its links, false for every other arrow */
+  /** a question card or this arrow is hovered: true for the links in focus, false for every other arrow */
   focus?: boolean
+  /** hovering the line itself: what it connects lights up and a flow runs along it */
+  onHover?: (e: React.PointerEvent<SVGPathElement> | null) => void
 }) {
   // arrows draw from source to target the first time they appear
   const first = useFirstTime(`arrow:${a.id}`)
   const question = a.kind === 'ask' || a.kind === 'context'
   const dashed = a.kind === 'evidence' || a.kind === 'context'
-  const color = !question ? LINK.grey : focus ? LINK.strong : LINK.ask
-  const head = !question ? 'rm-head' : focus ? 'rm-head-strong' : 'rm-head-ask'
+  const color = focus ? LINK.strong : !question ? LINK.grey : LINK.ask
+  const head = focus ? 'rm-head-strong' : !question ? 'rm-head' : 'rm-head-ask'
   return (
     <g style={{ opacity: focus === false ? 0.25 : 1, transition: 'opacity 160ms ease-out' }}>
       <path
@@ -831,6 +916,21 @@ function ArrowPath({
         className={first ? 'rm-fade' : undefined}
         style={{ '--d': '480ms' } as CSSProperties}
       />
+      {/* in focus: dashes travel from source to target, so the direction reads at a glance */}
+      {focus && <path d={d} fill="none" stroke={LINK.strong} strokeWidth={1.75} className="rm-flow" strokeLinecap="round" />}
+      {onHover && (
+        <path
+          d={d}
+          className="rm-link-hit"
+          fill="none"
+          stroke="transparent"
+          strokeWidth={14}
+          style={{ pointerEvents: 'stroke', cursor: 'default' }}
+          onPointerEnter={(e) => e.pointerType === 'mouse' && onHover(e)}
+          onPointerMove={(e) => e.pointerType === 'mouse' && onHover(e)}
+          onPointerLeave={() => onHover(null)}
+        />
+      )}
       {a.label && (
         <text
           x={labelAt.x}
@@ -849,8 +949,78 @@ function ArrowPath({
   )
 }
 
+const LINK_KIND: Record<NonNullable<Arrow['kind']>, string> = {
+  ask: 'Pertanyaan → jawaban',
+  context: 'Pertanyaan lanjutan dari',
+  evidence: 'Bukti',
+  flow: 'Alur',
+}
+
+const short = (s: string, n = 52) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+
 /** Arrows between frames, drawn in page space so they follow frames while dragged. */
-function Links({ arrows, boxes, focus }: { arrows: Arrow[]; boxes: Record<string, Box>; focus?: string }) {
+function Links({
+  arrows,
+  boxes,
+  focus,
+  frames,
+  boardId,
+}: {
+  arrows: Arrow[]
+  boxes: Record<string, Box>
+  focus?: string
+  frames: Map<string, Frame>
+  boardId: string
+}) {
+  const [hot, setHot] = useState<string | null>(null)
+  const title = (id: string) => {
+    const f = frames.get(id)
+    return short(f?.kind === 'prompt' ? `“${f.title}”` : (f?.title ?? 'Frame'))
+  }
+  const hover = (a: Arrow, e: React.PointerEvent<SVGPathElement> | null) => {
+    if (!e) {
+      setHot(null)
+      setSpotlight(null)
+      showTip(null)
+      return
+    }
+    if (hot !== a.id) {
+      setHot(a.id)
+      // both ends light up, the rest of the board steps back
+      setSpotlight({ board: boardId, from: a.from, refs: [], frames: [a.from, a.to] })
+    }
+    showTip(
+      {
+        x: e.clientX,
+        y: e.clientY,
+        title: LINK_KIND[a.kind ?? 'flow'],
+        lines: [
+          { label: 'Dari', value: title(a.from) },
+          { label: 'Ke', value: title(a.to) },
+          // a note that only repeats the kind ("bukti" on an evidence link) adds nothing
+          ...(a.label && !LINK_KIND[a.kind ?? 'flow'].toLowerCase().startsWith(a.label.toLowerCase())
+            ? [{ label: 'Catatan', value: a.label }]
+            : []),
+        ],
+      },
+      e.currentTarget,
+    )
+  }
+  // the pointer jumped off the line without a leave event: let go of the highlight too
+  useEffect(() => {
+    if (!hot) return
+    const check = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.classList.contains('rm-link-hit')) return
+      setHot(null)
+      setSpotlight(null)
+    }
+    window.addEventListener('pointermove', check, true)
+    window.addEventListener('pointerdown', check, true)
+    return () => {
+      window.removeEventListener('pointermove', check, true)
+      window.removeEventListener('pointerdown', check, true)
+    }
+  }, [hot])
   return (
     <svg style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
       <defs>
@@ -888,7 +1058,8 @@ function Links({ arrows, boxes, focus }: { arrows: Arrow[]; boxes: Record<string
             d={`M ${p1.x} ${p1.y} ${mid} ${p2.x} ${p2.y}`}
             start={p1}
             labelAt={{ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 6 }}
-            focus={focus ? a.from === focus || a.to === focus : undefined}
+            focus={hot ? a.id === hot : focus ? a.from === focus || a.to === focus : undefined}
+            onHover={(e) => hover(a, e)}
           />
         )
       })}
@@ -1160,7 +1331,9 @@ function sync(editor: Editor, boardId: string, frames: Map<string, Frame>) {
         if (existing.props.w !== f.w || existing.props.h !== f.h) {
           editor.updateShape<FrameShape>({ id, type: FRAME_TYPE, props: { ...existing.props, w: f.w, h: f.h } })
         }
-        if (!f.pinned && (existing.x !== f.x || existing.y !== f.y)) moves.push({ id, type: FRAME_TYPE, x: f.x, y: f.y })
+        // server moves apply to every frame, the user's dragged ones too: when a question above grows, its
+        // whole region below shifts together (a frame being dragged right now is skipped above)
+        if (existing.x !== f.x || existing.y !== f.y) moves.push({ id, type: FRAME_TYPE, x: f.x, y: f.y })
       }
       for (const s of editor.getCurrentPageShapes()) {
         if (s.type === FRAME_TYPE && !want.has(s.id)) editor.deleteShape(s.id)

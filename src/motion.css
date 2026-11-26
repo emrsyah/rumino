@@ -530,6 +530,27 @@
     stroke-dashoffset: 0;
   }
 }
+/* a link in focus: short dashes travel from its source to its target */
+.rm-flow {
+  stroke-dasharray: 3 9;
+  animation: rm-flow 700ms linear infinite;
+  pointer-events: none;
+}
+@keyframes rm-flow {
+  from {
+    stroke-dashoffset: 12;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rm-flow {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+
 .rm-finding {
   display: flex;
   gap: 8px;
@@ -627,5 +648,119 @@
   .frame[data-reading='true']::before {
     animation: none;
     background: color-mix(in oklab, var(--reader) 6%, transparent);
+  }
+}
+
+/* ==== genesis: the board's very first question (once per board, so it may take a moment) ==== */
+
+/* 1. the welcome card hands over: the other suggestions step back, the chosen one holds, then all of it dissolves */
+.empty-card[data-leaving] {
+  animation: rm-welcome-out 420ms var(--ease-out) both;
+}
+@keyframes rm-welcome-out {
+  from {
+    opacity: 1;
+  }
+  35% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+    filter: blur(6px);
+  }
+}
+.empty-card[data-leaving] .suggest:not([data-chosen]),
+.empty-card[data-leaving] > div:first-child {
+  opacity: 0.25;
+  transition: opacity 160ms var(--ease-out);
+}
+.empty-card[data-leaving] .suggest[data-chosen] {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+  transition:
+    background-color 120ms var(--ease-out),
+    color 120ms var(--ease-out);
+}
+
+/* 2. the question card rises out of a blur and settles */
+.rm-genesis {
+  animation: rm-genesis 680ms var(--ease-out) both;
+}
+@keyframes rm-genesis {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+    filter: blur(8px);
+  }
+  55% {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+/* 3. as it lands, one ring of the accent breathes out from its edge and is gone */
+.rm-genesis::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px var(--accent);
+  opacity: 0;
+  animation: rm-genesis-ring 900ms var(--ease-out) 420ms both;
+}
+@keyframes rm-genesis-ring {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.09, 1.22);
+  }
+}
+/* 4. the badge pops in and the words come into focus one after another */
+.rm-genesis .prompt-badge {
+  animation: rm-genesis-badge 440ms var(--ease-out-back) 220ms both;
+}
+@keyframes rm-genesis-badge {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+.rm-word {
+  display: inline-block;
+  animation: rm-word 460ms var(--ease-out) var(--w, 0ms) both;
+}
+@keyframes rm-word {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+    filter: blur(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .empty-card[data-leaving],
+  .rm-genesis,
+  .rm-word {
+    animation-name: rm-fade;
+  }
+  .empty-card[data-leaving] {
+    animation-name: rm-fade-out-plain;
+  }
+  .rm-genesis::before,
+  .rm-genesis .prompt-badge {
+    animation: none;
+  }
+  .rm-word {
+    animation-delay: 0ms;
+  }
+}
+@keyframes rm-fade-out-plain {
+  to {
+    opacity: 0;
   }
 }

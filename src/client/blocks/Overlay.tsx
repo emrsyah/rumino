@@ -244,9 +244,9 @@ export function Overlay({ block, boardId }: { block: BlockOf<'overlay'>; boardId
                 setHot(e.n)
                 peek.onPointerEnter(pe)
               }}
-              onPointerLeave={() => {
+              onPointerLeave={(pe) => {
                 setHot(null)
-                peek.onPointerLeave()
+                peek.onPointerLeave(pe)
               }}
               style={{ cursor: 'pointer' }}
             >
@@ -324,9 +324,9 @@ export function Overlay({ block, boardId }: { block: BlockOf<'overlay'>; boardId
                   setHot(e.n)
                   peek.onPointerEnter(pe)
                 }}
-                onPointerLeave={() => {
+                onPointerLeave={(pe) => {
                   setHot(null)
-                  peek.onPointerLeave()
+                  peek.onPointerLeave(pe)
                 }}
               >
                 <span className="rm-pin" data-off={e.i === undefined || undefined}>

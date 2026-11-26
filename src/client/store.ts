@@ -181,6 +181,8 @@ class BoardStore {
   stop = (agentId?: string) => this.post('stop', { agentId })
   moveFrame = (id: string, x: number, y: number, w?: number, h?: number) => this.post('frames', { id, x, y, w, h }, 'PATCH')
   tidy = () => this.post('tidy', {})
+  fit = (id: string, h: number) => this.post('fit', { id, h })
+  rename = (title: string) => this.post('rename', { title }) as Promise<{ ok?: boolean; title?: string; error?: string }>
   removeFrame = (id: string) => this.post('frames', { id }, 'DELETE')
 }
 

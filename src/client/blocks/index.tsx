@@ -29,9 +29,9 @@ function NewsList({ block, rows, boardId }: { block: BlockOf<'news-list'>; rows:
               if (block.numbered) setHot(boardId, i + 1)
               peek.onPointerEnter(e)
             }}
-            onPointerLeave={() => {
+            onPointerLeave={(pe) => {
               setHot(boardId, null)
-              peek.onPointerLeave()
+              peek.onPointerLeave(pe)
             }}
             style={{ display: 'flex', gap: 10 }}
           >
@@ -254,9 +254,22 @@ function BlockBody({
           ))}
         </div>
       )
-    case 'findings':
+    case 'findings': {
+      // the agent's own reading of the data: marked as AI analysis so it never passes for raw data
+      const ai = block.interpretation
+      const sources = new Set(frame?.evidence.flat() ?? []).size
       return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className={ai ? 'rm-ai' : undefined} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {ai && (
+            <div className="rm-ai-head">
+              <span className="rm-ai-badge">
+                <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 1 L9.6 6.4 L15 8 L9.6 9.6 L8 15 L6.4 9.6 L1 8 L6.4 6.4 Z" fill="currentColor" />
+                </svg>
+                Analisis AI
+              </span>
+            </div>
+          )}
           <ol
             style={{
               margin: 0,
@@ -297,12 +310,13 @@ function BlockBody({
               )
             })}
           </ol>
-          {block.interpretation && (
-            <span className="muted" style={{ fontSize: 11.5 }}>
-              Interpretasi agen · bukan rekomendasi
+          {ai && (
+            <span className="rm-ai-foot">
+              {sources > 0 ? `Dibaca dari ${sources} sumber data di papan` : 'Dibaca dari data di papan'} · bukan rekomendasi
             </span>
           )}
         </div>
       )
+    }
   }
 }
