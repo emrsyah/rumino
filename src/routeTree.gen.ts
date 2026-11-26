@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as ApiBoardsRouteImport } from './routes/api/boards'
+import { Route as ApiSettingsRouteImport } from './routes/api/settings'
 import { Route as ApiStatusRouteImport } from './routes/api/status'
 import { Route as LaporanBoardIdRouteImport } from './routes/laporan.$boardId'
 import { Route as PapanBoardIdRouteImport } from './routes/papan.$boardId'
@@ -39,6 +40,11 @@ const McpRoute = McpRouteImport.update({
 const ApiBoardsRoute = ApiBoardsRouteImport.update({
   id: '/api/boards',
   path: '/api/boards',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSettingsRoute = ApiSettingsRouteImport.update({
+  id: '/api/settings',
+  path: '/api/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiStatusRoute = ApiStatusRouteImport.update({
@@ -113,6 +119,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/mcp': typeof McpRoute
   '/api/boards': typeof ApiBoardsRouteWithChildren
+  '/api/settings': typeof ApiSettingsRoute
   '/api/status': typeof ApiStatusRoute
   '/laporan/$boardId': typeof LaporanBoardIdRoute
   '/papan/$boardId': typeof PapanBoardIdRoute
@@ -131,6 +138,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/mcp': typeof McpRoute
   '/api/boards': typeof ApiBoardsRouteWithChildren
+  '/api/settings': typeof ApiSettingsRoute
   '/api/status': typeof ApiStatusRoute
   '/laporan/$boardId': typeof LaporanBoardIdRoute
   '/papan/$boardId': typeof PapanBoardIdRoute
@@ -150,6 +158,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/mcp': typeof McpRoute
   '/api/boards': typeof ApiBoardsRouteWithChildren
+  '/api/settings': typeof ApiSettingsRoute
   '/api/status': typeof ApiStatusRoute
   '/laporan/$boardId': typeof LaporanBoardIdRoute
   '/papan/$boardId': typeof PapanBoardIdRoute
@@ -170,6 +179,7 @@ export interface FileRouteTypes {
     | '/'
     | '/mcp'
     | '/api/boards'
+    | '/api/settings'
     | '/api/status'
     | '/laporan/$boardId'
     | '/papan/$boardId'
@@ -188,6 +198,7 @@ export interface FileRouteTypes {
     | '/'
     | '/mcp'
     | '/api/boards'
+    | '/api/settings'
     | '/api/status'
     | '/laporan/$boardId'
     | '/papan/$boardId'
@@ -206,6 +217,7 @@ export interface FileRouteTypes {
     | '/'
     | '/mcp'
     | '/api/boards'
+    | '/api/settings'
     | '/api/status'
     | '/laporan/$boardId'
     | '/papan/$boardId'
@@ -225,6 +237,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   McpRoute: typeof McpRoute
   ApiBoardsRoute: typeof ApiBoardsRouteWithChildren
+  ApiSettingsRoute: typeof ApiSettingsRoute
   ApiStatusRoute: typeof ApiStatusRoute
   LaporanBoardIdRoute: typeof LaporanBoardIdRoute
   PapanBoardIdRoute: typeof PapanBoardIdRoute
@@ -251,6 +264,13 @@ declare module '@tanstack/react-router' {
       path: '/api/boards'
       fullPath: '/api/boards'
       preLoaderRoute: typeof ApiBoardsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/settings': {
+      id: '/api/settings'
+      path: '/api/settings'
+      fullPath: '/api/settings'
+      preLoaderRoute: typeof ApiSettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/status': {
@@ -381,6 +401,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   McpRoute: McpRoute,
   ApiBoardsRoute: ApiBoardsRouteWithChildren,
+  ApiSettingsRoute: ApiSettingsRoute,
   ApiStatusRoute: ApiStatusRoute,
   LaporanBoardIdRoute: LaporanBoardIdRoute,
   PapanBoardIdRoute: PapanBoardIdRoute,

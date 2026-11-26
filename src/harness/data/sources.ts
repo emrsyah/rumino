@@ -1,3 +1,4 @@
+import { sectorsKey } from '../settings'
 import { KRYA_DAILY } from './krya-daily'
 
 export type Row = Record<string, string | number | boolean | null>
@@ -5,6 +6,23 @@ export type Row = Record<string, string | number | boolean | null>
 export interface ToolInfo {
   name: string
   description: string
+  /** Argument signature, e.g. "symbols*:string, limit:number" (* = required). Live tools only. */
+  args?: string
+  /** Every argument name the tool accepts; used to reject misspelled ones. */
+  argNames?: string[]
+}
+
+type JsonSchema = { properties?: Record<string, { type?: string; enum?: unknown[] }>; required?: string[] }
+
+/** "symbol*:string, cohort:all|retail, n_brokers:number" from a tool's input schema. */
+export function signature(input: unknown): { args: string; argNames: string[] } {
+  const schema = input as JsonSchema | undefined
+  const props = schema?.properties ?? {}
+  const req = new Set(schema?.required ?? [])
+  const args = Object.entries(props)
+    .map(([k, v]) => `${k}${req.has(k) ? '*' : ''}:${v.enum ? v.enum.slice(0, 6).join('|') : (v.type ?? 'any')}`)
+    .join(', ')
+  return { args, argNames: Object.keys(props) }
 }
 
 /** Where market data comes from. The brain never talks to Sectors directly. */
@@ -87,12 +105,20 @@ export function fixtureSource(): SectorsSource {
 
 export const SECTORS_MCP_URL = 'https://sectors-mcp.supertype.ai/mcp'
 
-/** Pull rows out of whatever JSON shape a tool returns. */
+/**
+ * Pull rows out of whatever JSON shape a tool returns. An envelope with exactly one list
+ * (`{symbol, data: [...]}`, `{results: [...], pagination}`) is unwrapped to that list. Anything
+ * richer (`{top_buyers, top_sellers}`, a company report) stays one object; the harness flattens it
+ * and lifts each nested list into its own ref (see flattenRows in tools.ts).
+ */
 export function toRows(value: unknown): Row[] {
   if (Array.isArray(value)) return value.map((v) => (v && typeof v === 'object' ? (v as Row) : { value: v as never }))
   if (value && typeof value === 'object') {
-    const arr = Object.values(value).find(Array.isArray)
-    if (arr) return toRows(arr)
+    const entries = Object.entries(value)
+    const lists = entries.filter(([, v]) => Array.isArray(v))
+    // an envelope: one list, and everything else is a plain value or the pagination block
+    const envelope = entries.every(([k, v]) => Array.isArray(v) || v === null || typeof v !== 'object' || k === 'pagination')
+    if (lists.length === 1 && envelope) return toRows(lists[0][1])
     return [value as Row]
   }
   return [{ value: value as never }]
@@ -114,12 +140,30 @@ export function mcpSource(apiKey: string, url = SECTORS_MCP_URL): SectorsSource 
     })()
     return client
   }
+  // the tool list is free and stable: fetch once per key
+  let tools: Promise<ToolInfo[]> | undefined
   return {
     kind: 'mcp',
-    async listTools() {
-      const c = await connect()
-      const { tools } = await c.listTools()
-      return tools.map((t) => ({ name: t.name, description: t.description ?? '' }))
+    listTools() {
+      tools ??= (async () => {
+        const c = await connect()
+        const res = await c.listTools()
+        return res.tools.map((t) => ({
+          name: t.name,
+          // first sentence only: the full descriptions are pages of docs
+          description: (t.description ?? '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .split(/(?<=\.)\s/)[0]
+            .slice(0, 160),
+          ...signature(t.inputSchema as JsonSchema),
+        }))
+      })()
+      tools.catch(() => {
+        tools = undefined
+      })
+      return tools
     },
     async call(tool, args) {
       const c = await connect()
@@ -141,4 +185,29 @@ export function mcpSource(apiKey: string, url = SECTORS_MCP_URL): SectorsSource 
 
 export function sectorsFromEnv(env = process.env): SectorsSource {
   return env.SECTORS_API_KEY ? mcpSource(env.SECTORS_API_KEY) : fixtureSource()
+}
+
+// One live source per key, so the MCP connection is reused until the key changes.
+const live = new Map<string, SectorsSource>()
+const fixture = fixtureSource()
+
+/** The source for the key in effect now (web setting, else SECTORS_API_KEY, else fixture). */
+export function currentSectors(): SectorsSource {
+  const { key } = sectorsKey()
+  if (!key) return fixture
+  let s = live.get(key)
+  if (!s) {
+    live.clear()
+    s = mcpSource(key)
+    live.set(key, s)
+  }
+  return s
+}
+
+/**
+ * Throws if Sectors rejects the key. Listing tools works with any token, so this makes one small
+ * reference call (sector list, no arguments). Fresh connection, so a bad key is never cached.
+ */
+export async function checkSectorsKey(key: string): Promise<void> {
+  await mcpSource(key).call('fetch-subsectors', {})
 }

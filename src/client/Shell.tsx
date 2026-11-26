@@ -1,9 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Editor } from 'tldraw'
 import type { BrainStatus } from '#/harness/orchestrator'
 import { price } from '#/lib/format'
 import { Toaster, toast } from 'sonner'
+import { DetailLayer } from './blocks/Detail'
 import { celebrate, onPromptDraft, waveDelay } from './fx'
 import { PLAYBOOKS, type Playbook, fill, useWatchlist, watchlist } from './playbooks'
 import { useBoard } from './store'
@@ -70,6 +71,226 @@ function McpCard({ boardId }: { boardId: string }) {
   )
 }
 
+type KeyInfo = { origin: 'web' | 'env' | 'none'; masked: string | null }
+
+type PermissionMode = 'allow' | 'ask' | 'deny'
+type CapInfo = { id: string; label: string; hint: string; modes: PermissionMode[] }
+type SettingsData = { permissions: Record<string, PermissionMode>; capabilities: CapInfo[] }
+
+const MODE_LABEL: Record<PermissionMode, string> = { allow: 'Izinkan', ask: 'Tanya', deny: 'Tolak' }
+
+/** What agents may do: each capability allowed, asked first (approval card on the board), or off. */
+function PermissionsCard() {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const settings = useQuery({
+    queryKey: ['settings'],
+    queryFn: async () => (await (await fetch('/api/settings')).json()) as SettingsData,
+  })
+  const perms = settings.data?.permissions ?? {}
+  const caps = settings.data?.capabilities ?? []
+  const restricted = caps.filter((c) => perms[c.id] && perms[c.id] !== 'allow').length
+
+  const set = async (id: string, mode: PermissionMode) => {
+    // optimistic: the control answers at once, the server confirms
+    qc.setQueryData<SettingsData>(['settings'], (d) => (d ? { ...d, permissions: { ...d.permissions, [id]: mode } } : d))
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ permissions: { [id]: mode } }),
+      })
+      const data = (await res.json()) as SettingsData & { error?: string }
+      if (!res.ok) throw new Error(data.error ?? 'Gagal menyimpan')
+      qc.setQueryData(['settings'], data)
+    } catch (e) {
+      toast('Izin tidak tersimpan', { description: e instanceof Error ? e.message : String(e) })
+      void qc.invalidateQueries({ queryKey: ['settings'] })
+    }
+  }
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        padding: 10,
+        borderRadius: 10,
+        background: '#fff',
+        boxShadow: 'var(--shadow-surface)',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', minWidth: 0 }}>
+        <span style={{ fontWeight: 500 }}>Izin agen</span>
+        <span className="muted" style={{ fontSize: 12, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {settings.data ? (restricted ? `${restricted} dibatasi` : 'Semua diizinkan') : '…'}
+        </span>
+        <button
+          type="button"
+          className="ghost"
+          aria-expanded={open}
+          aria-controls="rm-permissions"
+          style={{ marginLeft: 'auto', height: 24, padding: '0 8px', fontSize: 12 }}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {open ? 'Tutup' : 'Atur'}
+        </button>
+      </div>
+      {open && (
+        <div id="rm-permissions" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {caps.map((c) => (
+            <fieldset
+              key={c.id}
+              style={{ display: 'flex', flexDirection: 'column', gap: 4, margin: 0, padding: 0, border: 0, minWidth: 0 }}
+            >
+              <legend style={{ padding: 0, fontSize: 12 }}>{c.label}</legend>
+              <span className="muted" style={{ fontSize: 11.5, lineHeight: '15px' }}>
+                {c.hint}
+              </span>
+              <div className="rm-seg">
+                {c.modes.map((m) => (
+                  <button key={m} type="button" aria-pressed={perms[c.id] === m} data-mode={m} onClick={() => void set(c.id, m)}>
+                    {MODE_LABEL[m]}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+          <span className="muted" style={{ fontSize: 11.5, lineHeight: '15px', textWrap: 'pretty' }}>
+            "Tanya" memunculkan kartu izin di papan. Tanpa jawaban lima menit, dianggap ditolak.
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Set, replace or remove the Sectors API key. Saved on the server, checked against Sectors first. */
+function SectorsKeyForm({ info, onDone }: { info?: KeyInfo; onDone: () => void }) {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const field = useRef<HTMLInputElement>(null)
+  // the user just pressed "Atur kunci", so the field they asked for gets focus
+  useEffect(() => {
+    if (open) field.current?.focus()
+  }, [open])
+
+  const save = async (sectorsApiKey: string | null) => {
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sectorsApiKey }),
+      })
+      const data = (await res.json()) as { error?: string }
+      if (!res.ok) throw new Error(data.error ?? 'Gagal menyimpan')
+      await qc.invalidateQueries({ queryKey: ['status'] })
+      toast(sectorsApiKey ? 'Kunci Sectors tersimpan · data langsung aktif' : 'Kunci Sectors dihapus')
+      setValue('')
+      setOpen(false)
+      onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open)
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+        <span className="muted" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {info?.masked ? (
+            <>
+              Kunci <span className="mono">{info.masked}</span>
+              {info.origin === 'env' ? ' · dari env' : ''}
+            </>
+          ) : (
+            'Belum ada kunci API'
+          )}
+        </span>
+        <button
+          type="button"
+          className="ghost"
+          style={{ marginLeft: 'auto', height: 24, padding: '0 8px', fontSize: 12 }}
+          onClick={() => setOpen(true)}
+        >
+          {info?.masked ? 'Ganti' : 'Atur kunci'}
+        </button>
+      </div>
+    )
+
+  return (
+    <form
+      style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (value.trim()) void save(value.trim())
+      }}
+    >
+      <label htmlFor="sectors-key" style={{ fontSize: 12, color: 'var(--ink-2)' }}>
+        Kunci API Sectors (paket Insider)
+      </label>
+      <input
+        id="sectors-key"
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        ref={field}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        placeholder="Tempel kunci di sini"
+        className="mono"
+        style={{
+          height: 28,
+          padding: '0 8px',
+          border: 0,
+          borderRadius: 8,
+          fontSize: 12,
+          background: 'var(--surface)',
+          boxShadow: '0 0 0 1px rgba(0,0,0,0.12)',
+        }}
+      />
+      {error && (
+        <span role="alert" style={{ fontSize: 12, color: 'var(--down)', textWrap: 'pretty' }}>
+          {error}
+        </span>
+      )}
+      {info?.origin === 'env' && (
+        <span className="muted" style={{ fontSize: 11.5 }}>
+          Kunci yang disimpan di sini dipakai, bukan SECTORS_API_KEY.
+        </span>
+      )}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button type="submit" className="btn-primary" disabled={busy || !value.trim()}>
+          {busy ? <Spinner /> : null}
+          {busy ? 'Memeriksa…' : 'Simpan'}
+        </button>
+        <button type="button" className="ghost" disabled={busy} onClick={() => (setOpen(false), setError(null), setValue(''))}>
+          Batal
+        </button>
+        {info?.origin === 'web' && (
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            style={{ marginLeft: 'auto', color: 'var(--down)' }}
+            onClick={() => void save(null)}
+          >
+            Hapus
+          </button>
+        )}
+      </div>
+    </form>
+  )
+}
+
 /** "baru", "5m", "2j", "3h": short relative time for the board list. */
 function ago(t: number): string {
   const m = Math.round((Date.now() - t) / 60000)
@@ -86,7 +307,8 @@ export function Shell({ boardId }: { boardId: string }) {
   const [selected, setSelected] = useState<{ frames: string[]; notes: string[] }>({ frames: [], notes: [] })
   const [text, setText] = useState('')
   const [tool, setTool] = useState<'select' | 'hand' | 'note' | 'arrow'>('select')
-  const [follow, setFollow] = useState(true)
+  // following re-fits the camera as frames appear: opt-in, since it takes the zoom out of your hands
+  const [follow, setFollow] = useState(false)
   const tickers = useWatchlist()
   useEffect(
     () =>
@@ -150,7 +372,8 @@ export function Shell({ boardId }: { boardId: string }) {
   }, [])
   const status = useQuery({
     queryKey: ['status'],
-    queryFn: async () => (await (await fetch('/api/status')).json()) as { brain: BrainStatus; sectors: 'mcp' | 'fixture' },
+    queryFn: async () =>
+      (await (await fetch('/api/status')).json()) as { brain: BrainStatus; sectors: 'mcp' | 'fixture'; sectorsKey?: KeyInfo },
     staleTime: 60_000,
   })
 
@@ -210,7 +433,6 @@ export function Shell({ boardId }: { boardId: string }) {
     setLaunches((l) => [...l, { id, text: question }])
     window.setTimeout(() => setLaunches((l) => l.filter((x) => x.id !== id)), 450)
     setText('')
-    setFollow(true)
   }
 
   const pickTool = (t: typeof tool) => {
@@ -234,7 +456,6 @@ export function Shell({ boardId }: { boardId: string }) {
       } else if (!inField && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'i') {
         toggleActivity(!activityOpen, true)
       } else if (!inField && e.shiftKey && e.key === '!') {
-        setFollow(true)
         if (editor.current) void import('./Canvas').then((m) => editor.current && m.fitAll(editor.current))
       } else if (!inField && !e.metaKey && !e.ctrlKey) {
         const map: Record<string, typeof tool> = { v: 'select', h: 'hand', n: 'note', a: 'arrow' }
@@ -249,6 +470,7 @@ export function Shell({ boardId }: { boardId: string }) {
   const brain = status.data?.brain
   return (
     <div className="shell">
+      <DetailLayer />
       <Toaster
         position="top-center"
         offset={56}
@@ -380,6 +602,7 @@ export function Shell({ boardId }: { boardId: string }) {
         </section>
         <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
           <McpCard boardId={boardId} />
+          <PermissionsCard />
           <div
             style={{
               display: 'flex',
@@ -429,6 +652,7 @@ export function Shell({ boardId }: { boardId: string }) {
                   }}
                 />
               </div>
+              <SectorsKeyForm info={status.data?.sectorsKey} onDone={() => input.current?.focus()} />
             </div>
           </div>
           <span className="muted" style={{ padding: '0 4px', fontSize: 11.5, lineHeight: '16px' }}>
@@ -657,7 +881,6 @@ export function Shell({ boardId }: { boardId: string }) {
               disabled={state.frames.size === 0 || Boolean(state.replay)}
               onClick={() => {
                 void store.tidy().then(() => {
-                  setFollow(true)
                   window.setTimeout(
                     () => editor.current && void import('./Canvas').then((m) => editor.current && m.fitAll(editor.current)),
                     460,
@@ -670,14 +893,29 @@ export function Shell({ boardId }: { boardId: string }) {
             <button
               type="button"
               className="ghost"
-              aria-pressed={follow}
-              title="Tampilkan semua frame dan ikuti agen (Shift+1)"
+              title="Tampilkan semua frame sekali (Shift+1)"
               onClick={() => {
-                setFollow(true)
                 if (editor.current) void import('./Canvas').then((m) => editor.current && m.fitAll(editor.current))
               }}
             >
-              {follow ? 'Mengikuti' : 'Tampilkan semua'}
+              Tampilkan semua
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              aria-pressed={follow}
+              title={
+                follow
+                  ? 'Kamera mengikuti frame baru. Klik untuk berhenti (atau geser/zoom sendiri)'
+                  : 'Kamera menyesuaikan setiap ada frame baru'
+              }
+              onClick={() => {
+                const next = !follow
+                setFollow(next)
+                if (next && editor.current) void import('./Canvas').then((m) => editor.current && m.fitAll(editor.current))
+              }}
+            >
+              {follow ? 'Mengikuti agen' : 'Ikuti agen'}
             </button>
           </div>
 

@@ -67,8 +67,10 @@ export function waveDelay(i: number, n: number, total: number): number {
 // ---- evidence spotlight: hovering a finding lights the frames its numbers come from
 export interface Spotlight {
   board: string
-  from: string // the findings frame
+  from: string // the findings frame, or a question card
   refs: string[] // source data refs behind the hovered line
+  /** frames to light directly: what a question produced, or the frame a follow-up came from */
+  frames?: string[]
 }
 const spotlight = store<Spotlight | null>(null)
 export function setSpotlight(s: Spotlight | null) {

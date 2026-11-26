@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { type Block, blockSize } from './blocks'
+import { type Block, blockHeight, blockRefs, blockSize, blockWidth } from './blocks'
 import type { DataRef } from './data/refs'
 
 export type AgentStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed' | 'stopped'
@@ -20,6 +20,10 @@ export interface Agent {
   progress?: { done: number; total: number }
   /** The question (run) this agent works for: its planner's id. Groups frames into a region. */
   runId?: string
+  /** The question card this agent answers: every frame it creates is linked from that card. */
+  promptId?: string
+  /** Frames the agent is reading right now (data it used from them), and since when. */
+  reading?: { frames: string[]; at: number }
   startedAt: number
   endedAt?: number
 }
@@ -47,6 +51,10 @@ export interface Frame {
   /** 'prompt': a question someone asked, shown as a card where the work starts */
   kind?: 'prompt'
   askedAt?: number
+  /** Question card: the planner agent answering it (its status is the card's status). */
+  askedBy?: string
+  /** Question card: the frames it was asked from (a follow-up), with their titles at the time. */
+  askedFrom?: { id: string; title: string }[]
   question?: Question
   /** The run (question) this frame belongs to. */
   runId?: string
@@ -70,7 +78,12 @@ export interface Arrow {
   from: string
   to: string
   label?: string
-  kind: 'flow' | 'evidence'
+  /**
+   * flow / evidence: drawn by agents between their frames.
+   * ask: from a question card to each frame its agents produced.
+   * context: from the frames a follow-up was asked from to its question card.
+   */
+  kind: 'flow' | 'evidence' | 'ask' | 'context'
 }
 
 export interface TimelineItem {
@@ -131,6 +144,35 @@ const GAP = 24
 const ORIGIN = { x: 24, y: 96 }
 const COL = 272 + GAP
 const COLS = 4 // keeps boards compact enough to read at 100% zoom
+/** A run's frames pack into this width: about what a laptop shows at 100% zoom. */
+const RUN_WIDTH = 1240
+const RUN_GAP = 96
+
+type Box = { x: number; y: number; w: number; h: number }
+
+/**
+ * Skyline packing: the highest free spot for a w×h box at or below `minY`, trying x at the left
+ * edge and at the right edge of every placed box, within `maxW`. Ties go left.
+ */
+export function packSpot(w: number, h: number, placed: Box[], minY: number, left = ORIGIN.x, maxW = RUN_WIDTH): { x: number; y: number } {
+  const xs = [left, ...placed.map((p) => p.x + p.w + GAP)].filter((x) => x >= left && x + w <= left + Math.max(maxW, w))
+  let best: { x: number; y: number } | undefined
+  for (const x of new Set(xs)) {
+    // drop the box down until it clears everything that overlaps its columns
+    let y = minY
+    for (let moved = true; moved;) {
+      moved = false
+      for (const p of placed) {
+        if (x < p.x + p.w + GAP && x + w + GAP > p.x && y < p.y + p.h + GAP && y + h + GAP > p.y) {
+          y = p.y + p.h + GAP
+          moved = true
+        }
+      }
+    }
+    if (!best || y < best.y || (y === best.y && x < best.x)) best = { x, y }
+  }
+  return best ?? { x: left, y: minY }
+}
 
 export class Board {
   readonly events = new EventEmitter()
@@ -192,9 +234,67 @@ export class Board {
   // ---- runs ------------------------------------------------------------------
 
   /** Start a new question's region: below everything already on the board. */
-  startRun(runId: string) {
-    const bottom = Math.max(0, ...[...this.frames.values()].map((f) => f.y + f.h))
-    this.runOrigins.set(runId, this.frames.size ? bottom + 96 : ORIGIN.y)
+  /**
+   * Re-pack one run's frames in reading order: the question, the planner's findings, then the
+   * evidence in the order agents started it, ghost suggestions last. Frames the user dragged stay
+   * where they are and the rest flow around them. Runs below are pushed down if this one grew.
+   */
+  layoutRun(runId: string | undefined) {
+    if (!runId) return
+    const minY = this.runOrigins.get(runId)
+    if (minY === undefined) return
+    const run = [...this.frames.values()].filter((f) => f.runId === runId)
+    // the run's own question and its planner's summary lead; follow-up questions asked inside the
+    // run stay in creation order next to the work they started
+    const first = run.find((f) => f.kind === 'prompt')
+    const rank = (f: Frame) => (f === first ? 0 : f.ghost ? 3 : f.agentId === runId && !f.kind ? 1 : 2)
+    const order = run.filter((f) => !f.pinned).toSorted((a, b) => rank(a) - rank(b)) // stable: creation order within a rank
+    // obstacles: frames of runs above this one (and loose frames). Runs below are not obstacles:
+    // they are pushed down after this run is packed.
+    const above = (f: Frame) => (f.runId ? (this.runOrigins.get(f.runId) ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY) < minY
+    const placed: Box[] = [
+      ...[...this.frames.values()].filter((f) => f.runId !== runId && above(f) && f.y + f.h > minY && f.y < minY + 4000),
+      ...run.filter((f) => f.pinned),
+    ]
+    let bottom = minY
+    for (const f of order) {
+      const pos = packSpot(f.w, f.h, placed, minY)
+      placed.push({ ...pos, w: f.w, h: f.h })
+      bottom = Math.max(bottom, pos.y + f.h)
+      if (pos.x !== f.x || pos.y !== f.y) {
+        const next = { ...f, ...pos }
+        this.frames.set(f.id, next)
+        this.emit({ type: 'frame', frame: next })
+      }
+    }
+    for (const f of run) if (f.pinned) bottom = Math.max(bottom, f.y + f.h)
+    // keep later runs clear of this one
+    const later = [...this.runOrigins.entries()].filter(([id, y]) => id !== runId && y >= minY).toSorted((a, b) => a[1] - b[1])
+    let floor = bottom + RUN_GAP
+    for (const [id, y] of later) {
+      if (y >= floor) break
+      const dy = floor - y
+      this.runOrigins.set(id, y + dy)
+      let runBottom = y + dy
+      for (const f of this.frames.values()) {
+        if (f.runId !== id) continue
+        const next = { ...f, y: f.y + dy }
+        this.frames.set(f.id, next)
+        this.emit({ type: 'frame', frame: next })
+        runBottom = Math.max(runBottom, next.y + next.h)
+      }
+      floor = runBottom + RUN_GAP
+    }
+  }
+
+  /**
+   * Open a region for a new question: below everything, or, for a follow-up, right below the run it
+   * was asked from (runs further down make room when this one is laid out).
+   */
+  startRun(runId: string, after?: string) {
+    const pool = [...this.frames.values()].filter((f) => !after || f.runId === after)
+    const bottom = Math.max(0, ...pool.map((f) => f.y + f.h))
+    this.runOrigins.set(runId, pool.length ? bottom + RUN_GAP : ORIGIN.y)
   }
 
   private runOf(agentId: string): string | undefined {
@@ -229,14 +329,23 @@ export class Board {
     for (const id of ids.slice(0, 8)) {
       const f = this.frames.get(id)
       if (!f) continue
+      if (f.kind === 'prompt') {
+        out.push(`Pertanyaan sebelumnya "${f.title}" [${f.id}]`)
+        continue
+      }
       const lines = [`Frame "${f.title}"${f.subtitle ? ` (${f.subtitle})` : ''} [${f.id}]`]
+      // the question that produced this frame, so a follow-up keeps its thread
+      const asked = [...this.arrows.values()].find((a) => a.kind === 'ask' && a.to === f.id)
+      const q = asked && this.frames.get(asked.from)
+      if (q) lines.push(`- dibuat untuk pertanyaan: "${q.title}"`)
       f.blocks.forEach((b, i) => {
         const text = f.resolved?.[i]?.join(' | ')
-        const ref = 'ref' in b ? ` data ${b.ref} (${this.refs.get(b.ref)?.tool ?? '?'})` : ''
-        lines.push(`- ${b.type}${ref}${text ? `: ${text}` : ''}`)
+        const refs = blockRefs(b)
+          .map((s) => `${s.ref} (${this.refs.get(s.ref)?.tool ?? '?'})`)
+          .join(', ')
+        lines.push(`- ${b.type}${refs ? ` data ${refs}` : ''}${text ? `: ${text}` : ''}`)
       })
       if (f.question?.answer) lines.push(`- jawaban pengguna: ${f.question.text} → ${f.question.answer}`)
-      if (f.kind === 'prompt') lines.push('- (pertanyaan sebelumnya)')
       out.push(lines.join('\n'))
     }
     return out
@@ -250,22 +359,25 @@ export class Board {
       const key = f.runId ?? '_'
       runs.set(key, [...(runs.get(key) ?? []), f])
     }
-    const order = [...runs.entries()].toSorted((a, b) => {
-      const ta = a[1].find((f) => f.kind === 'prompt')?.askedAt ?? 0
-      const tb = b[1].find((f) => f.kind === 'prompt')?.askedAt ?? 0
-      return ta - tb
-    })
+    // keep the regions' current top-to-bottom order (a follow-up sits right below its parent)
+    const top = (id: string, frames: Frame[]) => this.runOrigins.get(id) ?? Math.min(...frames.map((f) => f.y))
+    const order = [...runs.entries()].toSorted((a, b) => top(a[0], a[1]) - top(b[0], b[1]))
+    // "Rapikan" un-pins everything and packs each run in turn, top to bottom, the same way the
+    // live layout does (layoutRun): question, summary, evidence, suggestions.
     this.frames.clear()
     this.runOrigins.clear()
     for (const [runId, frames] of order) {
       this.startRun(runId)
-      const minY = this.runOrigins.get(runId) ?? ORIGIN.y
-      // the question first, then frames in their current reading order
-      const sorted = frames.toSorted((a, b) => (a.kind ? -1 : b.kind ? 1 : Math.abs(a.y - b.y) < 40 ? a.x - b.x : a.y - b.y))
-      for (const f of sorted) {
-        const pos = this.findSpot({ w: f.w, h: f.h }, undefined, 'right', minY)
-        this.frames.set(f.id, { ...f, ...pos, pinned: false })
-      }
+      for (const f of frames) this.frames.set(f.id, { ...f, x: -10_000, y: -10_000, pinned: false })
+      if (runId === '_') {
+        const minY = this.runOrigins.get(runId) ?? ORIGIN.y
+        const placed: Box[] = []
+        for (const f of frames) {
+          const pos = packSpot(f.w, f.h, placed, minY)
+          placed.push({ ...pos, w: f.w, h: f.h })
+          this.frames.set(f.id, { ...this.frames.get(f.id)!, ...pos })
+        }
+      } else this.layoutRun(runId)
     }
     for (const f of this.frames.values()) this.emit({ type: 'frame', frame: f })
   }
@@ -336,6 +448,21 @@ export class Board {
     this.upsertAgent({ ...a, ...patch })
   }
 
+  /**
+   * The agent is reading these frames (or the frames that show these data refs). Its cursor goes
+   * into them and scans for a few seconds. Its own frames do not count: those it is writing.
+   */
+  noteReading(agentId: string, refsOrFrames: string[]) {
+    const wanted = new Set(refsOrFrames)
+    const frames = [...this.frames.values()]
+      .filter(
+        (f) => f.agentId !== agentId && !f.ghost && (wanted.has(f.id) || f.blocks.some((b) => blockRefs(b).some((s) => wanted.has(s.ref)))),
+      )
+      .slice(0, 4)
+      .map((f) => f.id)
+    if (frames.length) this.patchAgent(agentId, { reading: { frames, at: Date.now() } })
+  }
+
   log(agentId: string, text: string, tool?: string) {
     const item = { id: uid('t'), at: Date.now(), agentId, text, tool }
     this.timeline.push(item)
@@ -348,8 +475,14 @@ export class Board {
     const pos = this.findSpot(size, near, 'right', minY)
     const frame: Frame = { id: uid('f'), agentId, title, ...pos, ...size, blocks: [], sources: [], credits: 0, pinned: false, runId }
     this.frames.set(frame.id, frame)
-    this.emit({ type: 'frame', frame })
-    return frame
+    // place it in reading order before anyone sees it, so it unfolds where it will stay
+    this.layoutRun(runId)
+    const placed = this.frames.get(frame.id) ?? frame
+    this.emit({ type: 'frame', frame: placed })
+    // the question this agent answers points at everything it produces
+    const promptId = this.agents.get(agentId)?.promptId
+    if (promptId && this.frames.has(promptId)) this.connect(promptId, placed.id, undefined, 'ask')
+    return placed
   }
 
   addFrame(frame: Frame) {
@@ -367,7 +500,9 @@ export class Board {
   }
 
   removeFrame(id: string) {
+    const runId = this.frames.get(id)?.runId
     this.frames.delete(id)
+    queueMicrotask(() => this.layoutRun(runId))
     // arrows to or from a removed frame go with it
     for (const [aid, a] of this.arrows) if (a.from === id || a.to === id) this.arrows.delete(aid)
     this.emit({ type: 'frame.remove', id })
@@ -383,11 +518,18 @@ export class Board {
   }
 
   /** Size a frame from its blocks. */
-  static sizeFor(blocks: Block[]): { w: number; h: number } {
-    if (!blocks.length) return { w: 272, h: 120 }
-    const w = Math.max(...blocks.map((b) => blockSize[b.type].w))
-    const h = 40 + blocks.reduce((sum, b) => sum + blockSize[b.type].h, 0) + 8 * (blocks.length - 1) + 40
-    return { w, h }
+  /**
+   * Frame size for its blocks: the widest block's width, and each block's height at that width
+   * (text and lists measured from their content). `placeholder` sizes a skeleton from the
+   * intended block type alone, before it has any props.
+   */
+  static sizeFor(blocks: Block[], placeholder = false): { w: number; h: number } {
+    if (!blocks.length) return { w: 300, h: 120 }
+    const w = Math.max(...blocks.map((b) => (placeholder ? blockSize[b.type].w : blockWidth(b))))
+    const heights = blocks.map((b) => (placeholder ? blockSize[b.type].h : blockHeight(b, w)))
+    // head 40 + body padding 20 + gaps between blocks + room for the source footer
+    const h = 40 + 20 + heights.reduce((a, b) => a + b, 0) + 10 * (blocks.length - 1) + 36
+    return { w, h: Math.min(720, Math.round(h)) }
   }
 
   private overlaps(x: number, y: number, w: number, h: number, except?: string) {
@@ -430,7 +572,10 @@ export class Board {
 
   // ---- questions ---------------------------------------------------------
 
-  ask(frameId: string, q: Omit<Question, 'id'>, timeoutMs = 5 * 60_000): Promise<string> {
+  /** Capabilities the user approved for the rest of a run ("Izinkan semua"): `${runId}:${capability}`. */
+  readonly grants = new Set<string>()
+
+  ask(frameId: string, q: Omit<Question, 'id'>, timeoutMs = 5 * 60_000, opts: { remember?: boolean } = {}): Promise<string> {
     const question: Question = { ...q, id: uid('q') }
     return new Promise((resolve) => {
       const done = (answer: string) => {
@@ -438,7 +583,7 @@ export class Board {
         this.answers.delete(question.id)
         this.updateFrame(frameId, { question: { ...question, answer } })
         this.patchAgent(q.agentId, { status: 'running', step: `Jawaban: ${answer}` })
-        this.memory.push(`${q.text} → ${answer}`)
+        if (opts.remember !== false) this.memory.push(`${q.text} → ${answer}`)
         resolve(answer)
       }
       const timer = setTimeout(() => done(q.default ?? q.options[0]), timeoutMs)
@@ -447,8 +592,8 @@ export class Board {
       // make room for the question strip (text + buttons) under the frame's content
       const f = this.frames.get(frameId)
       const h = (f?.h ?? 120) + 104
-      const pos = f && !f.pinned ? this.findSpotExcluding(frameId, { w: f.w, h }, { x: f.x, y: f.y }) : undefined
-      this.updateFrame(frameId, { question, h, ...pos })
+      this.updateFrame(frameId, { question, h })
+      this.layoutRun(f?.runId)
       this.patchAgent(q.agentId, { status: 'waiting', step: `Bertanya: ${q.text}` })
     })
   }

@@ -145,6 +145,22 @@ describe('demo brain end to end', () => {
     const titles = [...board.frames.values()].map((f) => f.title)
     expect(titles).toEqual(expect.arrayContaining(['Harga harian', 'Berita & keterbukaan', 'Kepemilikan', 'Arus broker', 'Temuan']))
     expect(board.memory.join()).toMatch(/Sejak UMA/)
+
+    // the question card links to every frame its agents produced (workers included)
+    const card = [...board.frames.values()].find((f) => f.kind === 'prompt')!
+    expect(card.askedBy).toBe(planner.id)
+    const produced = [...board.frames.values()].filter((f) => !f.kind && !f.ghost)
+    const asks = board.arrows.size && [...board.arrows.values()].filter((a) => a.kind === 'ask' && a.from === card.id).map((a) => a.to)
+    for (const f of produced) expect(asks).toContain(f.id)
+
+    // a follow-up asked on a frame: that frame links into the new card, and the planner sees its question
+    const temuan = produced.find((f) => f.title === 'Temuan')!
+    const next = orch.ask('Jelaskan temuan ini lebih sederhana', [], temuan.id)
+    orch.stop(next)
+    const follow = [...board.frames.values()].find((f) => f.kind === 'prompt' && f.askedBy === next)!
+    expect(follow.askedFrom).toEqual([{ id: temuan.id, title: 'Temuan' }])
+    expect([...board.arrows.values()].some((a) => a.kind === 'context' && a.from === temuan.id && a.to === follow.id)).toBe(true)
+    expect(board.agents.get(next)?.task).toContain(`dibuat untuk pertanyaan: "${card.title}"`)
   }, 20_000)
 })
 

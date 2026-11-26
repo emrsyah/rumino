@@ -13,5 +13,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts'],
+    // Tests run on the fictional dataset: ignore any Sectors key saved from the web UI or set in env.
+    env: { RUMINO_SETTINGS_FILE: '.rumino/test-settings-none.json', SECTORS_API_KEY: '' },
   },
 })

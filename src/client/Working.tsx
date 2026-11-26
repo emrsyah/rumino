@@ -78,6 +78,49 @@ export function Skeleton({ intent }: { intent?: string }) {
           ))}
         </div>
       )
+    case 'columns':
+      return (
+        <div aria-hidden="true" style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 120 }}>
+          {[40, 62, 30, 75, 52, 88, 46, 70, 35, 58].map((h, i) => (
+            <span key={i} className="skel" style={{ flex: 1, height: `${h}%`, borderRadius: 3 }} />
+          ))}
+        </div>
+      )
+    case 'table':
+      return (
+        <div aria-hidden="true" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {bar('100%', 7)}
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} style={{ display: 'grid', gridTemplateColumns: '26% 1fr 1fr 1fr', gap: 10 }}>
+              {bar('70%')}
+              {bar('80%')}
+              {bar('60%')}
+              {bar('75%')}
+            </div>
+          ))}
+        </div>
+      )
+    case 'composition':
+      return (
+        <div aria-hidden="true" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {bar('100%', 10, { borderRadius: 5 })}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            {bar('70%')}
+            {bar('60%')}
+            {bar('55%')}
+            {bar('65%')}
+          </div>
+        </div>
+      )
+    case 'overlay':
+      return (
+        <div aria-hidden="true" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {bar('100%', 180, { borderRadius: 8 })}
+          {bar('86%')}
+          {bar('78%')}
+          {bar('82%')}
+        </div>
+      )
     case 'findings':
     case 'text':
       return (

@@ -22,7 +22,7 @@ Which brain runs is picked automatically:
 
 `RUMINO_MODEL` overrides the model (default `sonnet` for Claude Code).
 
-Market data: set `SECTORS_API_KEY` (Insider plan) to use the live Sectors MCP server. Without it Rumino uses a **fictional** dataset (`$KRYA`, PT Karya Contoh Tbk), and the UI says so.
+Market data: set a Sectors API key (Insider plan) to use the live Sectors MCP server, either from the web (sidebar → **Atur kunci**; checked against Sectors, saved in `.rumino/settings.json`, takes effect without a restart, only changeable from localhost) or with `SECTORS_API_KEY`. A key saved from the web wins over the env var. Without it Rumino uses a **fictional** dataset (`$KRYA`, PT Karya Contoh Tbk), and the UI says so.
 
 `VITE_TLDRAW_LICENSE_KEY` removes tldraw's development notice in production.
 

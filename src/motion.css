@@ -153,6 +153,73 @@
   }
 }
 
+/* thinking: three dots in the label take turns, and the pointer tip pulses while the agent works */
+.rm-cursor-in {
+  position: relative;
+}
+.rm-cursor-label {
+  display: inline-flex;
+  align-items: center;
+}
+.rm-think {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 5px;
+  height: 10px;
+}
+.rm-think i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  animation: rm-think 1.1s ease-in-out infinite;
+  animation-delay: calc(var(--k, 0) * 150ms);
+}
+@keyframes rm-think {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.rm-cursor-halo {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  animation: rm-halo 1.6s ease-out infinite;
+}
+@keyframes rm-halo {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rm-think i {
+    animation: none;
+    opacity: 0.8;
+  }
+  .rm-cursor-halo {
+    display: none;
+  }
+}
+
 /* ---- header ---- */
 .rm-tag-in {
   display: inline-flex;
@@ -520,5 +587,45 @@
   .rm-brush-chip {
     animation: rm-fade 160ms ease both;
     transform: translateX(-50%);
+  }
+}
+
+/* 4. Reading: an agent using this frame's data — outlined in its colour, a soft band sweeps down
+      the frame in step with its cursor (the band is a gradient, so it never spills outside) */
+.frame[data-reading='true'] {
+  position: relative;
+  box-shadow:
+    0 0 0 1.5px var(--reader),
+    0 10px 28px -14px rgba(0, 0, 0, 0.25);
+}
+.frame[data-reading='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in oklab, var(--reader) 10%, transparent) 45%,
+      color-mix(in oklab, var(--reader) 16%, transparent) 50%,
+      transparent 55%
+    )
+    0 0 / 100% 300% no-repeat;
+  animation: rm-read 2.5s linear infinite;
+}
+@keyframes rm-read {
+  from {
+    background-position: 0 100%;
+  }
+  to {
+    background-position: 0 0%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame[data-reading='true']::before {
+    animation: none;
+    background: color-mix(in oklab, var(--reader) 6%, transparent);
   }
 }

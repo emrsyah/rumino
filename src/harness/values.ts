@@ -2,7 +2,7 @@
 // Agents write text with templates like `{dr_2.close@last|price}`; the harness
 // resolves them, and rejects text that types numbers by hand.
 
-import { type FormatterName, formatters } from '../lib/format'
+import { type FormatterName, formatters, longDate } from '../lib/format'
 import type { DataRef } from './data/refs'
 import type { Row } from './data/sources'
 
@@ -10,7 +10,8 @@ export type RefMap = ReadonlyMap<string, DataRef>
 
 // {ref.field@selector|formatter}; selector and formatter are optional.
 // selectors: first | last | max | min | sum | count | <index> | <YYYY-MM-DD> (matches a `date` field)
-const TEMPLATE_RE = /\{(dr_[\w]+)\.([\w]+)(?:@([\w-]+))?(?:\|(\w+))?\}/g
+// fields may be dotted (`overview.sector`): nested answers are flattened that way (see flattenRows)
+const TEMPLATE_RE = /\{(dr_[\w]+)\.(\w+(?:\.\w+)*)(?:@([\w-]+))?(?:\|(\w+))?\}/g
 
 export interface TemplateError {
   template: string
@@ -45,6 +46,8 @@ function select(ref: DataRef, field: string, sel = 'last'): Row[keyof Row] | und
 
 function fmt(v: Row[keyof Row], name?: string): string {
   if (v === null || v === undefined) return '—'
+  // dates read as dates in Bahasa: "2026-11-26" / "2026-11-26T10:37:00" → "26 Nov 2026"
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) return longDate(v.slice(0, 10))
   if (typeof v !== 'number') return String(v)
   const f = (name ?? 'num') as FormatterName
   const fn = formatters[f] as ((n: number) => string) | undefined
@@ -63,6 +66,12 @@ export function refsBehind(text: string, refs: RefMap): string[] {
   return [...out]
 }
 
+/** Field names for an error message, capped: a flattened report can have hundreds. */
+export function fieldList(fields: Record<string, unknown>, max = 40): string {
+  const names = Object.keys(fields)
+  return names.length > max ? `${names.slice(0, max).join(', ')}, … (+${names.length - max})` : names.join(', ')
+}
+
 export function resolveTemplate(text: string, refs: RefMap): { text: string; errors: TemplateError[] } {
   const errors: TemplateError[] = []
   const out = text.replace(TEMPLATE_RE, (whole, refId: string, field: string, sel?: string, f?: string) => {
@@ -72,7 +81,7 @@ export function resolveTemplate(text: string, refs: RefMap): { text: string; err
       return whole
     }
     if (!(field in ref.fields)) {
-      errors.push({ template: whole, message: `Field ${field} tidak ada di ${refId} (ada: ${Object.keys(ref.fields).join(', ')})` })
+      errors.push({ template: whole, message: `Field ${field} tidak ada di ${refId} (ada: ${fieldList(ref.fields)})` })
       return whole
     }
     if (f && !(f in formatters)) {

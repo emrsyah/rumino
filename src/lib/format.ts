@@ -63,6 +63,11 @@ export function shortDate(iso: string): string {
   return `${d} ${MONTHS[m - 1]}`
 }
 
+/** "2026-11-19" → "19 Nov 2026" */
+export function longDate(iso: string): string {
+  return `${shortDate(iso)} ${iso.slice(0, 4)}`
+}
+
 /** "2026-11-19" → "Kam 19 Nov" */
 export function dayDate(iso: string): string {
   // Noon UTC is the same calendar day in WIB (UTC+7), so the weekday is stable.

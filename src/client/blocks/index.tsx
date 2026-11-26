@@ -1,54 +1,79 @@
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import type { Block, BlockOf } from '#/harness/blocks'
-import type { DataRef } from '#/harness/data/refs'
 import type { Row } from '#/harness/data/sources'
-import { lot, num, price, rupiah, share, shortDate } from '#/lib/format'
+import { num, share } from '#/lib/format'
 import { Candlestick } from './Candlestick'
+import { BarList, Columns, Composition, LineChart, Table, fullDate, newsRows } from './charts'
+import { useDataRef } from './data'
+import { newsHandlers, newsItem, sentiment } from './Detail'
+import { Overlay } from './Overlay'
 import { setHot, setSpotlight, useFirstTime, useHot, waveDelay } from '../fx'
 
-export function useDataRef(boardId: string, refId: string | undefined) {
-  return useQuery({
-    queryKey: ['ref', boardId, refId],
-    enabled: Boolean(refId),
-    staleTime: Number.POSITIVE_INFINITY, // refs are immutable once created
-    queryFn: async () => {
-      const r = await fetch(`/api/boards/${encodeURIComponent(boardId)}/refs/${refId}`)
-      if (!r.ok) throw new Error('Data ref tidak ditemukan')
-      return (await r.json()) as DataRef
-    },
-  })
-}
+export { useDataRef }
 
-const fmtBy: Record<string, (n: number) => string> = { pct: share, price, num, rupiah, lot }
-
-function BarList({ block, rows }: { block: BlockOf<'bar-list'>; rows: Row[] }) {
-  const list = rows.filter((r) => !block.filter || r[block.filter.field] === block.filter.equals)
-  const max = Math.max(...list.map((r) => Number(r[block.value]) || 0), 1)
-  const f = fmtBy[block.format] ?? num
+function NewsList({ block, rows, boardId }: { block: BlockOf<'news-list'>; rows: Row[]; boardId: string }) {
+  const hotN = useHot(boardId)
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-      {block.title && (
-        <div style={{ display: 'flex', fontSize: 12 }} className="muted">
-          <span>{block.title}</span>
-          {block.note && <span style={{ marginLeft: 'auto' }}>{block.note}</span>}
-        </div>
-      )}
-      {list.map((r, i) => {
-        const v = Number(r[block.value]) || 0
-        const shade = ['var(--ink)', 'var(--ink-3)', 'var(--ink-4)'][Math.min(i, 2)]
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {newsRows(rows, block.limit).map(({ r, date, source, tag }, i) => {
+        const item = newsItem(r, { n: block.numbered ? i + 1 : undefined })
+        const peek = newsHandlers(item)
+        const mood = sentiment(item.tags)
         return (
           <div
-            key={`${String(r[block.label])}-${i}`}
-            style={{ display: 'grid', gridTemplateColumns: '104px 1fr 40px', alignItems: 'center', gap: 8, fontSize: 12.5 }}
+            key={`${date}-${i}`}
+            className="rm-news-item rm-row"
+            data-hot={block.numbered && hotN === i + 1}
+            {...peek}
+            onPointerEnter={(e) => {
+              if (block.numbered) setHot(boardId, i + 1)
+              peek.onPointerEnter(e)
+            }}
+            onPointerLeave={() => {
+              setHot(boardId, null)
+              peek.onPointerLeave()
+            }}
+            style={{ display: 'flex', gap: 10 }}
           >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {String(r[block.label])}
-              {typeof r.type === 'string' ? <span className="muted"> · {r.type}</span> : null}
+            {block.numbered && (
+              <span
+                style={{
+                  flexShrink: 0,
+                  width: 16,
+                  height: 16,
+                  marginTop: 1,
+                  borderRadius: '50%',
+                  background: 'var(--ink)',
+                  color: '#fff',
+                  fontSize: 9.5,
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {i + 1}
+              </span>
+            )}
+            <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+              <span className="rm-clamp-2" style={{ fontWeight: 500, textWrap: 'pretty' }}>
+                {String(r.title)}
+              </span>
+              <span
+                className="num muted"
+                style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, overflow: 'hidden', whiteSpace: 'nowrap' }}
+              >
+                {mood && mood !== 'flat' && (
+                  <span className="rm-mood" data-mood={mood} title={mood === 'up' ? 'Sentimen positif' : 'Sentimen negatif'} />
+                )}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {date ? fullDate(date) : ''}
+                  {source ? ` · ${source}` : ''}
+                  {tag ? ` · ${tag}` : ''}
+                </span>
+              </span>
             </span>
-            <span style={{ height: 6, borderRadius: 3, background: shade, width: `${(v / max) * 100}%` }} />
-            <span className="num" style={{ textAlign: 'right' }}>
-              {f(v)}
-            </span>
+            {item.thumbnail && <NewsThumb src={item.thumbnail} />}
           </div>
         )
       })}
@@ -56,49 +81,14 @@ function BarList({ block, rows }: { block: BlockOf<'bar-list'>; rows: Row[] }) {
   )
 }
 
-function NewsList({ block, rows, boardId }: { block: BlockOf<'news-list'>; rows: Row[]; boardId: string }) {
-  const hotN = useHot(boardId)
+/** The article's image beside the headline; gone if it fails to load. */
+function NewsThumb({ src }: { src: string }) {
+  const [ok, setOk] = useState(true)
+  if (!ok) return null
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {rows.map((r, i) => (
-        <div
-          key={`${String(r.date)}-${i}`}
-          className="rm-news-item"
-          data-hot={block.numbered && hotN === i + 1}
-          onPointerEnter={() => block.numbered && setHot(boardId, i + 1)}
-          onPointerLeave={() => setHot(boardId, null)}
-          style={{ display: 'flex', gap: 10 }}
-        >
-          {block.numbered && (
-            <span
-              style={{
-                flexShrink: 0,
-                width: 16,
-                height: 16,
-                marginTop: 1,
-                borderRadius: '50%',
-                background: 'var(--ink)',
-                color: '#fff',
-                fontSize: 9.5,
-                fontWeight: 600,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              {i + 1}
-            </span>
-          )}
-          <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span style={{ fontWeight: 500, textWrap: 'pretty' }}>{String(r.title)}</span>
-            <span className="num muted" style={{ fontSize: 12 }}>
-              {shortDate(String(r.date))}
-              {r.source ? ` · ${String(r.source)}` : ''}
-            </span>
-          </span>
-        </div>
-      ))}
-    </div>
+    <span className="rm-news-thumb">
+      <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setOk(false)} />
+    </span>
   )
 }
 
@@ -172,24 +162,6 @@ function Ownership({ block, rows }: { block: BlockOf<'ownership'>; rows: Row[] }
   )
 }
 
-function LineBlock({ block, rows }: { block: BlockOf<'line'>; rows: Row[] }) {
-  const ys = rows.map((r) => Number(r[block.y]))
-  const lo = Math.min(...ys)
-  const hi = Math.max(...ys)
-  const pts = ys.map((y, i) => `${8 + (i / Math.max(ys.length - 1, 1)) * 384},${8 + (1 - (y - lo) / (hi - lo || 1)) * 140}`).join(' ')
-  const f = fmtBy[block.format] ?? num
-  return (
-    <svg
-      viewBox="0 0 400 160"
-      role="img"
-      aria-label={`${block.y}: ${f(ys[0])} ke ${f(ys[ys.length - 1])}`}
-      style={{ width: '100%', height: 'auto' }}
-    >
-      <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-    </svg>
-  )
-}
-
 export interface FrameRef {
   id: string
   title: string
@@ -225,31 +197,54 @@ function BlockBody({
   if (refId && q.isPending) return <div className="skel" style={{ height: 120 }} />
   if (refId && q.isError) return <p className="muted">Data tidak bisa dimuat.</p>
   const rows = q.data?.rows ?? []
+  // where the rows came from, shown in a data point's detail
+  const source = q.data ? `${q.data.tool}${q.data.fetchedAt ? ` · ${new Date(q.data.fetchedAt).toLocaleString('id-ID')}` : ''}` : undefined
   switch (block.type) {
     case 'candlestick':
       return <Candlestick block={block} rows={rows} boardId={boardId} frame={frame} />
     case 'bar-list':
-      return <BarList block={block} rows={rows} />
+      return <BarList block={block} rows={rows} source={source} />
     case 'news-list':
       return <NewsList block={block} rows={rows} boardId={boardId} />
     case 'ownership':
       return <Ownership block={block} rows={rows} />
     case 'line':
-      return <LineBlock block={block} rows={rows} />
+      return <LineChart block={block} rows={rows} source={source} />
+    case 'columns':
+      return <Columns block={block} rows={rows} source={source} />
+    case 'table':
+      return <Table block={block} rows={rows} source={source} />
+    case 'composition':
+      return <Composition block={block} rows={rows} source={source} />
+    case 'overlay':
+      return <Overlay block={block} boardId={boardId} />
     case 'text':
-      return <p style={{ margin: 0, textWrap: 'pretty' }}>{resolved[0] ?? block.text}</p>
+      return <p style={{ margin: 0, textWrap: 'pretty', overflowWrap: 'anywhere' }}>{resolved[0] ?? block.text}</p>
     case 'kpi':
+      // two per row at most: labels and values keep their own line instead of colliding
       return (
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${block.items.length}, minmax(0, 1fr))`, gap: 8 }}>
+        <div
+          style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(2, block.items.length)}, minmax(0, 1fr))`, gap: '10px 12px' }}
+        >
           {block.items.map((it, i) => (
-            <div key={it.label} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <span className="muted" style={{ fontSize: 12 }}>
+            <div key={it.label} style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+              <span
+                className="muted"
+                style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={it.label}
+              >
                 {it.label}
               </span>
               <span
+                className="num"
+                title={resolved[i] ?? it.value}
                 style={{
-                  fontSize: 18,
+                  fontSize: 17,
                   fontWeight: 600,
+                  letterSpacing: '-0.01em',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
                   color: it.tone === 'up' ? 'var(--up)' : it.tone === 'down' ? 'var(--down)' : 'var(--ink)',
                 }}
               >

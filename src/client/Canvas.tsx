@@ -1,4 +1,4 @@
-import { type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   type Editor,
   HTMLContainer,
@@ -16,7 +16,7 @@ import {
 } from 'tldraw'
 import type { Agent, Arrow, Frame } from '#/harness/board'
 import { BlockView, useDataRef } from './blocks'
-import { setPromptDraft, useCelebrating, useFirstTime, useSpotlight } from './fx'
+import { setPromptDraft, setSpotlight, useCelebrating, useFirstTime, useSpotlight } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
 import { AgentTag, Check, StatusText, agentLook } from './ui'
 import { FrameMenu } from './FrameMenu'
@@ -155,6 +155,126 @@ function Provenance({ boardId, frame, onClose }: { boardId: string; frame: Frame
   )
 }
 
+/**
+ * A question someone asked: a dark "your message" card, unlike the white data frames it produces.
+ * It shows who answers it and how far they are, and for a follow-up, the frames it was asked from.
+ * Hovering it lights every frame it is linked to.
+ */
+function PromptCard({
+  boardId,
+  frame,
+  className,
+  lifting,
+  dim,
+  spotlit,
+}: {
+  boardId: string
+  frame: Frame
+  className: string
+  lifting: boolean
+  dim: boolean
+  spotlit: boolean
+}) {
+  const editor = useEditor()
+  const planner = useAgent(boardId, frame.askedBy)
+  const store = boardStore(boardId)
+  const produced = useSyncExternalStore(
+    store.subscribe,
+    () => store.get().arrows.filter((a) => a.kind === 'ask' && a.from === frame.id).length,
+    () => 0,
+  )
+  // everyone answering this question: the planner and the agents it spawned
+  const team = useSyncExternalStore(
+    store.subscribe,
+    () => store.get().agents,
+    () => [] as Agent[],
+  ).filter((a) => a.id === frame.askedBy || a.promptId === frame.id)
+  const waiting = team.some((a) => a.status === 'waiting')
+  const busy = team.filter((a) => a.status === 'running' || a.status === 'queued')
+  const working = waiting || busy.length > 0
+  const status = !planner
+    ? undefined
+    : waiting
+      ? 'Menunggu jawabanmu'
+      : busy.length
+        ? busy.length > 1
+          ? `${busy.length} agen bekerja`
+          : 'Sedang dikerjakan'
+        : planner.status === 'failed'
+          ? 'Gagal'
+          : planner.status === 'stopped'
+            ? 'Dihentikan'
+            : `${produced} frame`
+  const light = (frames: string[]) => setSpotlight({ board: boardId, from: frame.id, refs: [], frames })
+  const linked = () => [
+    ...store
+      .get()
+      .arrows.filter((a) => a.kind === 'ask' && a.from === frame.id)
+      .map((a) => a.to),
+    ...(frame.askedFrom ?? []).map((f) => f.id),
+  ]
+  return (
+    <div
+      className={className}
+      data-lifting={lifting}
+      data-dim={dim}
+      data-spot={spotlit}
+      data-asking={working || undefined}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && light(linked())}
+      onPointerLeave={() => setSpotlight(null)}
+    >
+      <div className="prompt-meta">
+        <span className="prompt-badge" aria-hidden="true">
+          ?
+        </span>
+        <span>
+          {frame.askedFrom?.length ? 'Pertanyaan lanjutan' : 'Pertanyaan'} · <span className="num">{time(frame.askedAt)}</span>
+        </span>
+        {status && (
+          <span className="prompt-status">
+            {working && (
+              <span className="rm-think">
+                <i style={{ '--k': 0 } as CSSProperties} />
+                <i style={{ '--k': 1 } as CSSProperties} />
+                <i style={{ '--k': 2 } as CSSProperties} />
+              </span>
+            )}
+            {status}
+          </span>
+        )}
+      </div>
+      <p className="prompt-text" title={frame.title}>
+        {frame.title}
+      </p>
+      {frame.askedFrom && frame.askedFrom.length > 0 && (
+        <div className="prompt-from">
+          <span className="prompt-from-label">dari</span>
+          {frame.askedFrom.map((f) => (
+            <button
+              type="button"
+              key={f.id}
+              className="prompt-chip"
+              title={`Buka "${f.title}"`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => store.get().frames.has(f.id) && focusFrame(editor, f.id)}
+              onPointerEnter={(e) => {
+                e.stopPropagation()
+                if (e.pointerType === 'mouse') light([f.id])
+              }}
+              onPointerLeave={(e) => {
+                e.stopPropagation()
+                light(linked())
+              }}
+            >
+              {f.title}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; frameId: string; selected: boolean; lifting: boolean }) {
   const frame = useFrame(boardId, frameId)
   const store = boardStore(boardId)
@@ -164,9 +284,13 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
   const celebrating = useCelebrating()
   const [showSource, setShowSource] = useState(false)
   const spot = useSpotlight(boardId)
+  const reader = useReader(boardId, frameId)
   if (!frame) return null
   // evidence spotlight: the hovered finding's frame and every frame holding its source data step forward
-  const isSpot = Boolean(spot && (spot.from === frame.id || frame.blocks.some((b) => 'ref' in b && spot.refs.includes(b.ref))))
+  const isSpot = Boolean(
+    spot &&
+    (spot.from === frame.id || spot.frames?.includes(frame.id) || frame.blocks.some((b) => 'ref' in b && spot.refs.includes(b.ref))),
+  )
   const dim = Boolean(spot && !isSpot)
   // summoned: a frame created by a live agent unfolds from where its cursor lands; anything else fades in
   const summoned = first && agent && (agent.status === 'running' || agent.status === 'queued') && !frame.kind
@@ -199,28 +323,14 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
   }
   if (frame.kind === 'prompt') {
     return (
-      <div
-        className={`frame${enter}${selected ? ' is-selected' : ''}`}
-        data-lifting={lifting}
-        data-dim={dim}
-        style={{ justifyContent: 'center', padding: '0 14px', gap: 3 }}
-      >
-        <span className="num muted" style={{ fontSize: 11.5 }}>
-          Kamu · {time(frame.askedAt)}
-        </span>
-        <span
-          style={{
-            fontSize: 14,
-            fontWeight: 500,
-            letterSpacing: '-0.005em',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {frame.title}
-        </span>
-      </div>
+      <PromptCard
+        boardId={boardId}
+        frame={frame}
+        className={`frame prompt-card${enter}${selected ? ' is-selected' : ''}`}
+        lifting={lifting}
+        dim={dim}
+        spotlit={isSpot && spot?.from !== frame.id}
+      />
     )
   }
   const q = frame.question
@@ -234,23 +344,44 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
       data-working={working}
       data-dim={dim}
       data-spot={isSpot && spot?.from !== frame.id}
+      data-reading={Boolean(reader) || undefined}
       style={
         {
           '--sweep-d': `${Math.min(520, Math.max(0, frame.x) / 3 + Math.max(0, frame.y) / 8)}ms`,
           '--oy': `${Math.min(frame.h * 0.5, 160)}px`,
           '--agent': agent ? agentLook(agent).ring : 'transparent',
+          '--reader': reader ? agentLook(reader).color : 'transparent',
         } as CSSProperties
       }
     >
       <div className="frame-head">
         {agent && <AgentTag agent={agent} />}
-        <span style={{ fontWeight: 500 }}>{frame.title}</span>
-        {frame.subtitle && <span className="muted">{frame.subtitle}</span>}
+        <span className="frame-title" title={frame.title}>
+          {frame.title}
+        </span>
+        {frame.subtitle && (
+          <span className="muted frame-sub" title={frame.subtitle}>
+            {frame.subtitle}
+          </span>
+        )}
         <span style={{ marginLeft: 'auto' }}>{agent && <StatusText agent={agent} />}</span>
         {!working && <FrameMenu boardId={boardId} frame={frame} onSources={() => setShowSource(true)} />}
       </div>
       <div className="frame-body">
-        {frame.blocks.length === 0 && !q && <Skeleton intent={frame.intent} />}
+        {frame.blocks.length === 0 &&
+          !q &&
+          (working || !agent || agent.status === 'waiting' ? (
+            <Skeleton intent={frame.intent} />
+          ) : (
+            // the agent stopped without drawing here: say so instead of shimmering forever
+            <p className="frame-empty">
+              {agent.status === 'failed'
+                ? 'Agen gagal sebelum mengisi frame ini.'
+                : agent.status === 'stopped'
+                  ? 'Dihentikan sebelum selesai.'
+                  : 'Agen selesai tanpa hasil di frame ini.'}
+            </p>
+          ))}
         {working && agent && (
           <div style={{ marginTop: 'auto' }}>
             <Progress agent={agent} />
@@ -298,9 +429,10 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
                 minWidth: 0,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
               }}
             >
-              {frame.sources.join(' · ')}
+              {[...new Set(frame.sources.map((s) => s.split('#')[0]))].join(' · ')}
             </button>
           )}
           {q?.answer && (
@@ -396,15 +528,18 @@ function OnCanvas() {
   const { state } = useBoard(useContext(BoardIdContext))
   const boxes = useFrameBoxes()
   const spot = useSpotlight(state.id)
-  const targets = spot
-    ? [...state.frames.values()]
-        .filter((f) => f.id !== spot.from && f.blocks.some((b) => 'ref' in b && spot.refs.includes(b.ref)))
-        .map((f) => f.id)
-    : []
+  // a question card's links are already drawn as arrows; beams are for findings → evidence
+  const fromPrompt = spot ? state.frames.get(spot.from)?.kind === 'prompt' : false
+  const targets =
+    spot && !fromPrompt
+      ? [...state.frames.values()]
+          .filter((f) => f.id !== spot.from && f.blocks.some((b) => 'ref' in b && spot.refs.includes(b.ref)))
+          .map((f) => f.id)
+      : []
   return (
     <>
       <Regions frames={state.frames} boxes={boxes} />
-      <Links arrows={state.arrows} boxes={boxes} />
+      <Links arrows={state.arrows} boxes={boxes} focus={fromPrompt ? spot?.from : undefined} />
       {spot && <Beams from={spot.from} to={targets} boxes={boxes} />}
     </>
   )
@@ -521,7 +656,56 @@ function InFront() {
         <Cursors agents={state.agents} frames={state.frames} boxes={boxes} />
       </div>
       <SelectionBar boardId={state.id} />
+      <OffscreenCue frames={state.frames} boxes={boxes} />
     </div>
+  )
+}
+
+/**
+ * The camera is the user's, so new work can land out of view. A quiet pill says how many new
+ * frames are off-screen and which way; one click brings them in. A frame counts as seen once it
+ * has been on screen.
+ */
+function OffscreenCue({ frames, boxes }: { frames: Map<string, Frame>; boxes: Record<string, Box> }) {
+  const editor = useEditor()
+  // what is behind the toolbar or the prompt does not count as seen
+  const vp = useValue('viewport', () => usableViewport(editor), [editor])
+  // frames already on the board when it opened are not "new"
+  const [known] = useState(() => new Set(frames.keys()))
+  const [seen] = useState(() => new Set<string>())
+  const fresh = [...frames.values()].filter((f) => !known.has(f.id) && !seen.has(f.id) && !f.ghost && boxes[f.id])
+  const visible = (b: Box) => b.x < vp.maxX && b.x + b.w > vp.minX && b.y < vp.maxY && b.y + b.h > vp.minY
+  for (const f of fresh) if (visible(boxes[f.id])) seen.add(f.id)
+  const away = fresh.filter((f) => !seen.has(f.id))
+  if (!away.length) return null
+  const bx = away.map((f) => boxes[f.id])
+  const cx = bx.reduce((a, b) => a + b.x + b.w / 2, 0) / bx.length
+  const cy = bx.reduce((a, b) => a + b.y + b.h / 2, 0) / bx.length
+  const dx = cx - (vp.minX + vp.maxX) / 2
+  const dy = cy - (vp.minY + vp.maxY) / 2
+  const arrow = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '→' : '←') : dy > 0 ? '↓' : '↑'
+  const working = away.some((f) => f.blocks.length === 0 && !f.kind)
+  return (
+    <button
+      type="button"
+      className="rm-offscreen"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={() => {
+        const minX = Math.min(...bx.map((b) => b.x))
+        const minY = Math.min(...bx.map((b) => b.y))
+        const maxX = Math.max(...bx.map((b) => b.x + b.w))
+        const maxY = Math.max(...bx.map((b) => b.y + b.h))
+        editor.zoomToBounds(
+          { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
+          { inset: 96, targetZoom: Math.max(editor.getZoomLevel(), 0.6), animation: { duration: 420, easing: easeInOut } },
+        )
+      }}
+    >
+      <span aria-hidden="true" className="num">
+        {arrow}
+      </span>
+      {away.length} frame baru di luar layar{working ? ' · sedang dibuat' : ''}
+    </button>
   )
 }
 
@@ -600,26 +784,50 @@ function SelectionBar({ boardId }: { boardId: string }) {
 }
 const components = { OnTheCanvas: OnCanvas, InFrontOfTheCanvas: InFront }
 
-function ArrowPath({ a, d, labelAt }: { a: Arrow; d: string; labelAt: { x: number; y: number } }) {
+// Question links are blue (the user's thread through the board); agents' own arrows stay grey.
+const LINK = {
+  grey: '#B4B5BB',
+  ask: '#A9C9EC',
+  strong: '#006BCD',
+}
+
+function ArrowPath({
+  a,
+  d,
+  start,
+  labelAt,
+  focus,
+}: {
+  a: Arrow
+  d: string
+  start: { x: number; y: number }
+  labelAt: { x: number; y: number }
+  /** a question card is hovered: true for its links, false for every other arrow */
+  focus?: boolean
+}) {
   // arrows draw from source to target the first time they appear
   const first = useFirstTime(`arrow:${a.id}`)
-  const dashed = a.kind === 'evidence'
+  const question = a.kind === 'ask' || a.kind === 'context'
+  const dashed = a.kind === 'evidence' || a.kind === 'context'
+  const color = !question ? LINK.grey : focus ? LINK.strong : LINK.ask
+  const head = !question ? 'rm-head' : focus ? 'rm-head-strong' : 'rm-head-ask'
   return (
-    <g>
+    <g style={{ opacity: focus === false ? 0.25 : 1, transition: 'opacity 160ms ease-out' }}>
       <path
         d={d}
         pathLength={dashed ? undefined : 1}
         className={first ? (dashed ? 'rm-fade' : 'rm-draw') : undefined}
         fill="none"
-        stroke="#B4B5BB"
-        strokeWidth={1.5}
-        strokeDasharray={dashed ? '3 3' : undefined}
+        stroke={color}
+        strokeWidth={focus ? 1.75 : question ? 1.25 : 1.5}
+        strokeDasharray={a.kind === 'context' ? '5 4' : dashed ? '3 3' : undefined}
       />
+      {question && <circle cx={start.x} cy={start.y} r={2.5} fill={color} className={first ? 'rm-fade' : undefined} />}
       <path
         d={d}
         fill="none"
         stroke="transparent"
-        markerEnd="url(#rm-head)"
+        markerEnd={`url(#${head})`}
         className={first ? 'rm-fade' : undefined}
         style={{ '--d': '480ms' } as CSSProperties}
       />
@@ -642,13 +850,21 @@ function ArrowPath({ a, d, labelAt }: { a: Arrow; d: string; labelAt: { x: numbe
 }
 
 /** Arrows between frames, drawn in page space so they follow frames while dragged. */
-function Links({ arrows, boxes }: { arrows: Arrow[]; boxes: Record<string, Box> }) {
+function Links({ arrows, boxes, focus }: { arrows: Arrow[]; boxes: Record<string, Box>; focus?: string }) {
   return (
     <svg style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
       <defs>
-        <marker id="rm-head" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-          <path d="M0 0 L6 3 L0 6 Z" fill="#B4B5BB" />
-        </marker>
+        {(
+          [
+            ['rm-head', LINK.grey],
+            ['rm-head-ask', LINK.ask],
+            ['rm-head-strong', LINK.strong],
+          ] as const
+        ).map(([id, fill]) => (
+          <marker key={id} id={id} viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M0 0 L6 3 L0 6 Z" fill={fill} />
+          </marker>
+        ))}
       </defs>
       {arrows.map((a) => {
         const A = boxes[a.from]
@@ -670,7 +886,9 @@ function Links({ arrows, boxes }: { arrows: Arrow[]; boxes: Record<string, Box> 
             key={a.id}
             a={a}
             d={`M ${p1.x} ${p1.y} ${mid} ${p2.x} ${p2.y}`}
+            start={p1}
             labelAt={{ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 6 }}
+            focus={focus ? a.from === focus || a.to === focus : undefined}
           />
         )
       })}
@@ -682,57 +900,187 @@ function Links({ arrows, boxes }: { arrows: Arrow[]; boxes: Record<string, Box> 
 function Cursors({ agents, frames, boxes }: { agents: Agent[]; frames: Map<string, Frame>; boxes: Record<string, Box> }) {
   const all = [...frames.values()]
   const prompt = all.filter((f) => f.kind === 'prompt').at(-1)
-  const promptBox = prompt ? boxes[prompt.id] : undefined
+  const lastPromptBox = prompt ? boxes[prompt.id] : undefined
   // only agents that are actually doing something get a cursor; queued ones wait off-stage
   const active = agents.filter((a) => a.status === 'running' || a.status === 'waiting')
+  // re-check once a second while someone is reading, so a finished read lets the cursor go
+  const now = useNow(active.some((a) => a.reading) ? 1000 : 0)
+  type Spot = {
+    a: Agent
+    x: number
+    y: number
+    wander: number
+    origin: { x: number; y: number }
+    delay: number
+    scan?: Box[]
+  }
+  const spots: Spot[] = []
+  // agents still scouting (no frame yet) share their question card: spread them on an arc around it
+  const scouting = new Map<string, number>()
+  active.forEach((a, i) => {
+    const own = all.filter((f) => f.agentId === a.id && !f.ghost).at(-1)
+    // each agent comes from the question it answers (a follow-up has its own card)
+    const promptKey = (a.promptId && boxes[a.promptId] && a.promptId) || prompt?.id || ''
+    const promptBox = boxes[promptKey] ?? lastPromptBox
+    const box = (own && boxes[own.id]) || promptBox
+    if (!box) return
+    const origin = promptBox ? { x: promptBox.x + promptBox.w / 2, y: promptBox.y + promptBox.h / 2 } : { x: box.x, y: box.y }
+    // reading another frame's data: go into that frame and scan it
+    const scan = isReading(a, now) ? a.reading!.frames.map((id) => boxes[id]).filter(Boolean) : []
+    if (scan.length && a.status === 'running') {
+      spots.push({ a, x: scan[0].x, y: scan[0].y, wander: 0, origin, delay: i * 140, scan })
+      return
+    }
+    let x: number
+    let y: number
+    let wander: number
+    if (!own) {
+      // around the card's lower half, each at its own angle, like a team fanning out to look
+      const k = scouting.get(promptKey) ?? 0
+      scouting.set(promptKey, k + 1)
+      const angle = ((18 + ((k * 47) % 150)) * Math.PI) / 180
+      x = origin.x + Math.cos(angle) * (box.w / 2 + 46)
+      y = origin.y + Math.sin(angle) * (box.h / 2 + 40)
+      wander = 26
+    } else if (own.blocks.length === 0 && !own.question) {
+      // building: over the skeleton, near the point its frame unfolded from (see --ox/--oy), scanning it
+      x = box.x + box.w * 0.62
+      y = box.y + Math.min(box.h * 0.5, 160)
+      wander = 22
+    } else {
+      // done drawing or waiting for you: park just outside the frame's right edge, off the content
+      x = box.x + box.w + 8
+      y = a.status === 'waiting' ? box.y + box.h - 70 : box.y + 14
+      wander = a.status === 'waiting' ? 0 : 5
+    }
+    spots.push({ a, x, y, wander, origin, delay: i * 140 })
+  })
+  // no two labels on top of each other: a cursor that lands on another slides down below it
+  const placed: Spot[] = []
+  for (const s of spots.filter((p) => !p.scan).toSorted((p, q) => p.y - q.y)) {
+    while (placed.some((p) => Math.abs(p.x - s.x) < 120 && Math.abs(p.y - s.y) < 30)) s.y += 30
+    placed.push(s)
+  }
   return (
     <>
-      {active.map((a, i) => {
-        const own = all.filter((f) => f.agentId === a.id && !f.ghost).at(-1)
-        const box = (own && boxes[own.id]) || promptBox
-        if (!box) return null
-        const jitter = ((a.id.charCodeAt(a.id.length - 1) % 5) - 2) * 6
-        let x: number
-        let y: number
-        if (!own) {
-          // no frame yet: hover just under the question card, fanned out
-          x = box.x + 40 + i * 26
-          y = box.y + box.h + 14
-        } else if (own.blocks.length === 0 && !own.question) {
-          // building: over the skeleton, at the exact point its frame unfolded from (see --ox/--oy)
-          x = box.x + box.w * 0.62
-          y = box.y + Math.min(box.h * 0.5, 160)
-        } else {
-          // done drawing or waiting for you: park just outside the frame's right edge, off the content
-          x = box.x + box.w + 8
-          y = a.status === 'waiting' ? box.y + box.h - 70 : box.y + 14 + jitter
-        }
-        // summon: every cursor first appears at the centre of the question card and flies out
-        const origin = promptBox ? { x: promptBox.x + promptBox.w / 2, y: promptBox.y + promptBox.h / 2 } : { x, y }
-        return <AgentCursor key={a.id} agent={a} to={{ x, y }} from={origin} />
-      })}
+      {spots.map((s) => (
+        <AgentCursor key={s.a.id} agent={s.a} to={{ x: s.x, y: s.y }} from={s.origin} wander={s.wander} delay={s.delay} scan={s.scan} />
+      ))}
     </>
   )
 }
 
-function AgentCursor({ agent, to, from }: { agent: Agent; to: { x: number; y: number }; from: { x: number; y: number } }) {
+/** How long a read keeps the cursor scanning after the tool call that used the data. */
+const READ_MS = 8000
+const isReading = (a: Agent, now: number) => Boolean(a.reading && now - a.reading.at < READ_MS)
+
+/** Current time, refreshed every `every` ms (0: not refreshed). */
+function useNow(every: number): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!every) return
+    const id = window.setInterval(() => setNow(Date.now()), every)
+    return () => window.clearInterval(id)
+  }, [every])
+  return now
+}
+
+/** The agent reading this frame right now, if any: the frame shows a scan band in its colour. */
+function useReader(boardId: string, frameId: string): Agent | undefined {
+  const store = boardStore(boardId)
+  const readers = useSyncExternalStore(
+    store.subscribe,
+    () => store.get().agents,
+    () => [] as Agent[],
+  )
+  const candidates = readers.filter((a) => a.status === 'running' && a.reading?.frames.includes(frameId))
+  const now = useNow(candidates.length ? 1000 : 0)
+  return candidates.find((a) => isReading(a, now))
+}
+
+/** Stable pseudo-random in [0, 1) from a string: every agent wanders its own way. */
+function hash01(s: string): number {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+  return (h >>> 0) / 4294967296
+}
+
+const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+function AgentCursor({
+  agent,
+  to,
+  from,
+  wander,
+  delay,
+  scan,
+}: {
+  agent: Agent
+  to: { x: number; y: number }
+  from: { x: number; y: number }
+  /** frames being read: the cursor sweeps across them line by line, like eyes reading */
+  scan?: Box[]
+  /** how far (px) a working cursor drifts around its spot, so it never sits frozen */
+  wander: number
+  /** launch stagger: cursors leave the question card one after another, not as a clump */
+  delay: number
+}) {
   // render once at the origin, then on the next frames move to the target so the transition runs
   const [launched, setLaunched] = useState(false)
   const [settled, setSettled] = useState(false)
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     let raf2 = 0
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => setLaunched(true))
-    })
-    const t = window.setTimeout(() => setSettled(true), 1200)
+    let raf1 = 0
+    const go = window.setTimeout(() => {
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setLaunched(true))
+      })
+    }, delay)
+    const t = window.setTimeout(() => setSettled(true), 1200 + delay)
     return () => {
+      window.clearTimeout(go)
       cancelAnimationFrame(raf1)
       cancelAnimationFrame(raf2)
       window.clearTimeout(t)
     }
-  }, [])
+  }, [delay])
   const look = agentLook(agent)
-  const p = launched ? to : from
+  // running = still fetching/drawing; 'waiting' means it is asking you, so it stops "thinking"
+  const thinking = agent.status === 'running'
+  const scanning = Boolean(scan?.length) && launched && !reducedMotion()
+  const drifting = !scanning && settled && thinking && wander > 0 && !reducedMotion()
+  // drift: every couple of seconds (own rhythm per agent) glide to a new nearby point;
+  // scanning: a quicker beat, one stop per step of the sweep
+  useEffect(() => {
+    if (!drifting && !scanning) return
+    const every = scanning ? 620 : 1900 + hash01(agent.id) * 1600
+    const id = window.setInterval(() => setTick((n) => n + 1), every)
+    return () => window.clearInterval(id)
+  }, [drifting, scanning, agent.id])
+  const off = drifting
+    ? {
+        x: (hash01(`${agent.id}:x:${tick}`) * 2 - 1) * wander,
+        y: (hash01(`${agent.id}:y:${tick}`) * 2 - 1) * wander * 0.7,
+      }
+    : { x: 0, y: 0 }
+  let p = launched ? { x: to.x + off.x, y: to.y + off.y } : from
+  if (scan?.length && launched) {
+    // zigzag down the frame body: left → right on one line, back left on the next, then the next frame
+    const rows = 4
+    const steps = rows * 2
+    const b = scan[Math.floor(tick / steps) % scan.length]
+    const s = scanning ? tick % steps : 1
+    const row = Math.floor(s / 2)
+    const rightward = row % 2 === 0
+    const atEnd = s % 2 === 1
+    const left = b.x + 18
+    const right = b.x + Math.max(40, b.w - 70)
+    p = {
+      x: rightward === atEnd ? right : left,
+      y: b.y + 52 + ((b.h - 90) * row) / (rows - 1),
+    }
+  }
   const at = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`
   return (
     <>
@@ -754,8 +1102,15 @@ function AgentCursor({ agent, to, from }: { agent: Agent; to: { x: number; y: nu
       ))}
       {/* outer element moves (transition), inner element pops in once (animation): kept apart so
           the entrance animation never holds `transform` and blocks the glide */}
-      <div className="rm-cursor" style={{ transform: at }} aria-hidden="true">
+      {/* the launch is a quick glide; drifting afterwards is slower and softer */}
+      <div
+        className="rm-cursor"
+        style={{ transform: at, transitionDuration: scanning ? '600ms, 200ms' : settled ? '1500ms, 200ms' : undefined }}
+        aria-hidden="true"
+      >
         <span className="rm-cursor-in">
+          {/* still working: a soft pulse at the pointer tip, so a parked cursor never looks idle */}
+          {thinking && <span className="rm-cursor-halo" style={{ background: look.color }} />}
           <svg width="14" height="16" viewBox="0 0 14 16">
             <path
               d="M1 1 L1 13 L4.5 9.8 L7 15 L9 14.2 L6.6 9 L11.5 9 Z"
@@ -767,6 +1122,13 @@ function AgentCursor({ agent, to, from }: { agent: Agent; to: { x: number; y: nu
           </svg>
           <span className="rm-cursor-label" style={{ background: look.color, color: look.onColor }}>
             {agent.name}
+            {thinking && (
+              <span className="rm-think">
+                <i style={{ '--k': 0 } as CSSProperties} />
+                <i style={{ '--k': 1 } as CSSProperties} />
+                <i style={{ '--k': 2 } as CSSProperties} />
+              </span>
+            )}
           </span>
         </span>
       </div>
@@ -811,6 +1173,15 @@ function sync(editor: Editor, boardId: string, frames: Map<string, Frame>) {
   if (moves.length) editor.animateShapes(moves, { animation: { duration: 420, easing: easeInOut } })
 }
 
+/** The part of the page the user can actually see: minus the toolbar on top and the prompt below. */
+function usableViewport(editor: Editor) {
+  const vp = editor.getViewportPageBounds()
+  const z = editor.getZoomLevel()
+  const top = 64 / z
+  const bottom = 120 / z
+  return { minX: vp.minX, maxX: vp.maxX, minY: vp.minY + top, maxY: vp.maxY - bottom, width: vp.width, height: vp.height }
+}
+
 /** Bring one frame into view at a readable zoom and select it. */
 export function focusFrame(editor: Editor, frameId: string) {
   const id = shapeIdFor(frameId)
@@ -825,7 +1196,8 @@ export function fitAll(editor: Editor, animate = true) {
   const bounds = editor.getCurrentPageBounds()
   if (!bounds) return
   editor.zoomToBounds(bounds, {
-    inset: 48,
+    // room for the toolbar on top and the prompt at the bottom
+    inset: 88,
     targetZoom: 1,
     animation: animate ? { duration: 280, easing: (t) => 1 - (1 - t) ** 3 } : undefined,
   })
@@ -849,12 +1221,37 @@ export function Canvas({
 }) {
   const editorRef = useRef<Editor | null>(null)
   const count = useRef(0)
+  // question cards the camera already reacted to (a card arrives as a frame, then becomes a question)
+  const handled = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const ed = editorRef.current
     if (!ed) return
     sync(ed, boardId, state.frames)
-    if (follow && state.frames.size !== count.current) fitAll(ed, count.current > 0)
+    // a question asked just now (not one loaded with an old board)
+    const asked = [...state.frames.values()].find(
+      (f) => f.kind === 'prompt' && !handled.current.has(f.id) && Date.now() - (f.askedAt ?? 0) < 15_000,
+    )
+    for (const f of state.frames.values()) if (f.kind === 'prompt') handled.current.add(f.id)
+    if (follow && state.frames.size !== count.current) {
+      // the user asked to follow the agents
+      fitAll(ed, count.current > 0)
+    } else if (asked) {
+      // the camera is the user's: never zoom. A question they just asked gets a gentle pan (same
+      // zoom) only if it is out of view, or if the board was empty, so its work unfolds on screen.
+      const b = ed.getShapePageBounds(shapeIdFor(asked.id))
+      const vp = usableViewport(ed)
+      const out = b && (b.minX < vp.minX || b.maxX > vp.maxX || b.minY < vp.minY || b.maxY > vp.maxY)
+      if (b && (out || count.current === 0))
+        ed.centerOnPoint(
+          // the card near the top left, room for its frames to the right and below
+          { x: b.minX - 48 + vp.width / 2, y: b.minY - 72 + vp.height / 2 },
+          { animation: { duration: count.current === 0 ? 0 : 520, easing: easeInOut } },
+        )
+    } else if (count.current === 0 && state.frames.size > 0) {
+      // an existing board arriving: show all of it once
+      fitAll(ed, false)
+    }
     count.current = state.frames.size
   }, [state.frames, boardId, follow])
 
@@ -877,7 +1274,12 @@ export function Canvas({
             onEditor(editor)
             editor.user.updateUserPreferences({ colorScheme: 'light' })
             editor.updateInstanceState({ isGridMode: true })
-            sync(editor, boardId, boardStore(boardId).get().frames)
+            const initial = boardStore(boardId).get().frames
+            sync(editor, boardId, initial)
+            // a board that is already loaded opens fitted, once; after that the camera is the user's
+            if (initial.size) fitAll(editor, false)
+            count.current = initial.size
+            for (const f of initial.values()) if (f.kind === 'prompt') handled.current.add(f.id)
             // The user moving or resizing a frame pins it (and its size) on the server.
             const off = editor.sideEffects.registerAfterChangeHandler('shape', (prev, next, source) => {
               if (syncing || source !== 'user' || next.type !== FRAME_TYPE) return
