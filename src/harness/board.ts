@@ -506,8 +506,9 @@ export class Board {
   fitFrame(id: string, h: number): boolean {
     const f = this.frames.get(id)
     if (!f || f.userSized || f.kind) return false
-    const next = Math.round(Math.min(1400, h))
-    if (next <= f.h + 2) return false
+    // grows to fit its content, or shrinks when the size estimate left empty space under it
+    const next = Math.round(Math.min(1400, Math.max(96, h)))
+    if (Math.abs(next - f.h) <= 2) return false
     this.updateFrame(id, { h: next })
     if (!f.pinned) this.layoutRun(f.runId)
     return true

@@ -304,10 +304,16 @@ function PromptCard({
  * text, thumbnails, late data) turns out taller, report the height it needs so the frame grows and
  * its question re-packs, instead of clipping rows that cannot be scrolled to.
  */
-function useFitContent(body: React.RefObject<HTMLDivElement | null>, store: ReturnType<typeof boardStore>, frame?: Frame) {
+function useFitContent(
+  body: React.RefObject<HTMLDivElement | null>,
+  store: ReturnType<typeof boardStore>,
+  frame: Frame | undefined,
+  settled: boolean,
+) {
   const id = frame?.id
   const h = frame?.h
-  const skip = !frame || frame.userSized || Boolean(frame.kind) || Boolean(frame.ghost) || frame.blocks.length === 0
+  const skip =
+    !frame || frame.userSized || Boolean(frame.kind) || Boolean(frame.ghost) || (frame.blocks.length === 0 && !frame.question?.answer)
   useEffect(() => {
     const el = body.current
     if (!el || skip || !id || h === undefined) return
@@ -320,6 +326,19 @@ function useFitContent(body: React.RefObject<HTMLDivElement | null>, store: Retu
         // ask once per height: the frame's new size comes back through the board stream
         if (over > 2 && h + over > asked) {
           asked = h + over + 6
+          void store.fit(id, asked)
+          return
+        }
+        // the estimate was too generous: once the agent is done, give the empty space back.
+        // Measured in screen pixels and divided by the zoom, so it holds at any zoom level.
+        const last = el.lastElementChild
+        if (!settled || over > 0 || !last) return
+        const box = el.getBoundingClientRect()
+        const zoom = box.height / el.offsetHeight || 1
+        const pad = Number.parseFloat(getComputedStyle(el).paddingBottom) || 0
+        const slack = (box.bottom - last.getBoundingClientRect().bottom) / zoom - pad
+        if (slack > 16 && h - slack + 6 < asked) {
+          asked = Math.round(h - slack + 6)
           void store.fit(id, asked)
         }
       }, 200)
@@ -346,7 +365,7 @@ function useFitContent(body: React.RefObject<HTMLDivElement | null>, store: Retu
       el.removeEventListener('load', loaded, true)
       window.clearTimeout(timer)
     }
-  }, [body, store, id, h, skip])
+  }, [body, store, id, h, skip, settled])
 }
 
 function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; frameId: string; selected: boolean; lifting: boolean }) {
@@ -364,7 +383,7 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
   const spot = useSpotlight(boardId)
   const reader = useReader(boardId, frameId)
   const body = useRef<HTMLDivElement>(null)
-  useFitContent(body, store, frame)
+  useFitContent(body, store, frame, !agent || (agent.status !== 'running' && agent.status !== 'queued' && agent.status !== 'waiting'))
   if (!frame) return null
   // evidence spotlight: the hovered finding's frame and every frame holding its source data step forward
   const isSpot = Boolean(
@@ -464,6 +483,25 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
                   : 'Agen selesai tanpa hasil di frame ini.'}
             </p>
           ))}
+        {frame.blocks.length === 0 && q?.answer && (
+          // an answered question keeps saying what was asked; the answer sits in the footer
+          <div className="frame-asked">
+            <span className="frame-asked-label">Agen bertanya</span>
+            <p>{q.text}</p>
+            <div className="frame-asked-options">
+              {q.options.map((o) => (
+                <span key={o} className="frame-asked-option" data-chosen={o === q.answer || undefined}>
+                  {o === q.answer && (
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                      <path d="M2.5 6.5 L5 9 L9.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                  {o}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
         {working && agent && (
           <div style={{ marginTop: 'auto' }}>
             <Progress agent={agent} />
