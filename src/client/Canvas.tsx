@@ -17,6 +17,7 @@ import {
 import type { Agent, Arrow, Frame } from '#/harness/board'
 import { BlockView, useDataRef } from './blocks'
 import { showTip } from './blocks/Detail'
+import { Md } from './blocks/md'
 import { setPromptDraft, setSpotlight, takeGenesis, useCelebrating, useFirstTime, useSpotlight, waveDelay } from './fx'
 import { type BoardState, boardStore, useAgent, useBoard, useFrame } from './store'
 import { AgentTag, Check, StatusText, agentLook } from './ui'
@@ -487,7 +488,9 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
           // an answered question keeps saying what was asked; the answer sits in the footer
           <div className="frame-asked">
             <span className="frame-asked-label">Agen bertanya</span>
-            <p>{q.text}</p>
+            <p className="md">
+              <Md text={q.text} />
+            </p>
             <div className="frame-asked-options">
               {q.options.map((o) => (
                 <span key={o} className="frame-asked-option" data-chosen={o === q.answer || undefined}>
@@ -520,7 +523,9 @@ function FrameCard({ boardId, frameId, selected, lifting }: { boardId: string; f
       </div>
       {q && !q.answer && (
         <div className="ask-strip rm-ask-in" onPointerDown={(e) => e.stopPropagation()}>
-          <span style={{ fontSize: 13, lineHeight: '18px', textWrap: 'pretty' }}>{q.text}</span>
+          <span className="md" style={{ fontSize: 13, lineHeight: '18px', textWrap: 'pretty' }}>
+            <Md text={q.text} />
+          </span>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {q.options.map((o, i) => (
               <button key={o} type="button" className={i === 0 ? 'btn-primary' : 'btn'} onClick={() => store.answer(q.id, o)}>

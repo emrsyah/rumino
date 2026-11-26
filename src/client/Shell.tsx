@@ -392,6 +392,12 @@ export function Shell({ boardId }: { boardId: string }) {
     if (ed && shape) ed.deselect(shape.id)
   }
   const empty = state.connected && state.frames.size === 0 && agents.length === 0
+  // the tab says which board this is, and that agents are at work on it
+  const working = agents.some((a) => a.status === 'running' || a.status === 'queued' || a.status === 'waiting')
+  useEffect(() => {
+    const name = state.title && state.title !== 'Papan baru' ? state.title : 'Papan baru'
+    document.title = `${working ? '● ' : ''}${name} · Rumino`
+  }, [state.title, working])
 
   // ---- run clock: from the latest question until every agent of that run is finished
   const runStart = agents.filter((a) => a.code === 'PR').at(-1)?.startedAt

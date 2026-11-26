@@ -10,6 +10,7 @@ import type { DataRef } from '#/harness/data/refs'
 
 export const Route = createFileRoute('/laporan/$boardId')({
   ssr: false,
+  head: () => ({ meta: [{ title: 'Laporan · Rumino' }] }),
   component: Report,
 })
 

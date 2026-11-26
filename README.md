@@ -1,4 +1,30 @@
-# Rumino
+<p align="center">
+  <img src="docs/logo.svg" width="72" height="72" alt="Rumino logo">
+</p>
+
+<h1 align="center">Rumino</h1>
+
+<p align="center">
+  <strong>Research IDX stocks on an infinite canvas.</strong><br>
+  Ask a question. Several AI agents work in parallel and draw the answer on the board,<br>
+  and every number traces back to the data it came from.
+</p>
+
+<p align="center">
+  <a href="#run-it">Run it</a> ·
+  <a href="#use-it-from-any-coding-agent-mcp">Use it over MCP</a> ·
+  <a href="docs/RUMINO.md">Product</a> ·
+  <a href="docs/HARNESS.md">Harness</a> ·
+  <a href="docs/STACK.md">Stack</a>
+</p>
+
+<p align="center">
+  <img src="docs/rumino-hero.png" alt="A Rumino board: a question about the Grup Contoh conglomerate, answered with price charts for INDF, ICBP and LSIP, an ownership map, a clarifying question the agent asked, and a follow-up with related news" width="100%">
+</p>
+
+<p align="center"><sub>Charts, news, ownership and findings drawn by the agents. Not investment advice.</sub></p>
+
+---
 
 An infinite-canvas research board for the Indonesian stock market (IDX). You ask a question; several AI agents work in parallel and draw the answer on the board (charts, news, ownership, findings), with every number traceable to the data it came from.
 

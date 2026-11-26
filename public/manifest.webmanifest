@@ -1,0 +1,11 @@
+{
+  "name": "Rumino: riset saham IDX di kanvas",
+  "short_name": "Rumino",
+  "description": "Tanya apa saja tentang saham IDX. Agen AI bekerja paralel dan menggambar jawabannya di papan, setiap angka bisa ditelusuri ke datanya.",
+  "lang": "id",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fbfbfa",
+  "theme_color": "#fbfbfa",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

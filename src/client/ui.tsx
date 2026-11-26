@@ -309,11 +309,33 @@ export const Icon = {
       <path d="M6 0.8 L7 4.6 L11 6 L7 7.4 L6 11.2 L5 7.4 L1 6 L5 4.6 Z" fill="#C46A45" />
     </svg>
   ),
+  // a small tile with thickness: a dark face over its own darker edge, a lit rim along the top,
+  // and the mark standing off the face with its shadow under it. Same artwork as public/favicon.svg.
   logo: (
-    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-      <rect width="20" height="20" rx="6" fill="#111113" />
-      <path d="M6 14 V8.5 C6 7 7 6 8.5 6 H11" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="13.5" cy="13.5" r="1.9" fill="#FFFFFF" />
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <linearGradient id="rm-logo-face" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#2b2b31" />
+          <stop offset="1" stopColor="#111113" />
+        </linearGradient>
+        <linearGradient id="rm-logo-rim" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.28" />
+          <stop offset="0.45" stopColor="#fff" stopOpacity="0" />
+        </linearGradient>
+        <radialGradient id="rm-logo-dot" cx="0.35" cy="0.3" r="0.8">
+          <stop offset="0" stopColor="#6fb2ff" />
+          <stop offset="1" stopColor="#006bcd" />
+        </radialGradient>
+      </defs>
+      <rect x="1" y="2.5" width="22" height="21" rx="6.5" fill="#000" />
+      <rect x="1" y="0.5" width="22" height="21" rx="6.5" fill="url(#rm-logo-face)" />
+      <rect x="1.5" y="1" width="21" height="20" rx="6" fill="none" stroke="url(#rm-logo-rim)" />
+      <g fill="none" strokeLinecap="round" strokeWidth="2.4">
+        <path d="M7.5 16.8 V10.6 C7.5 8.8 8.8 7.5 10.6 7.5 H13.4" stroke="#000" strokeOpacity="0.55" transform="translate(0 1.1)" />
+        <path d="M7.5 16.8 V10.6 C7.5 8.8 8.8 7.5 10.6 7.5 H13.4" stroke="#fff" />
+      </g>
+      <circle cx="16.3" cy="16.4" r="2.5" fill="#000" fillOpacity="0.55" />
+      <circle cx="16.3" cy="15.3" r="2.5" fill="url(#rm-logo-dot)" />
     </svg>
   ),
 }

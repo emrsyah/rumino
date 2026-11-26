@@ -5,6 +5,7 @@ import { num, share } from '#/lib/format'
 import { Candlestick } from './Candlestick'
 import { BarList, Columns, Composition, LineChart, Table, fullDate, newsRows } from './charts'
 import { useDataRef } from './data'
+import { Md } from './md'
 import { newsHandlers, newsItem, sentiment } from './Detail'
 import { Overlay } from './Overlay'
 import { setHot, setSpotlight, useFirstTime, useHot, waveDelay } from '../fx'
@@ -219,7 +220,11 @@ function BlockBody({
     case 'overlay':
       return <Overlay block={block} boardId={boardId} />
     case 'text':
-      return <p style={{ margin: 0, textWrap: 'pretty', overflowWrap: 'anywhere' }}>{resolved[0] ?? block.text}</p>
+      return (
+        <p className="md" style={{ margin: 0, textWrap: 'pretty', overflowWrap: 'anywhere' }}>
+          <Md text={resolved[0] ?? block.text} />
+        </p>
+      )
     case 'kpi':
       // two per row at most: labels and values keep their own line instead of colliding
       return (
@@ -305,7 +310,9 @@ function BlockBody({
                   <span className="num" style={{ color: 'var(--ink-3)', width: 14, flexShrink: 0 }}>
                     {i + 1}
                   </span>
-                  <span>{text}</span>
+                  <span className="md">
+                    <Md text={text} />
+                  </span>
                 </li>
               )
             })}

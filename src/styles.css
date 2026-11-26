@@ -1062,6 +1062,20 @@ body[data-resizing] {
   flex-direction: column;
   gap: 10px;
 }
+/* agent prose: emphasis by ink, not by size */
+.md strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.md em {
+  font-style: italic;
+}
+.md-code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.05);
+  font: 500 0.9em/1 var(--mono);
+}
 .frame-asked {
   display: flex;
   flex-direction: column;
